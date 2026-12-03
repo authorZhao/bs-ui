@@ -10,9 +10,7 @@
  */
 package cn.pingyuanren.bs.ui;
 
-import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
-import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.EventListener;
@@ -21,13 +19,11 @@ import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
-import com.badlogic.gdx.scenes.scene2d.ui.Table;
-import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
-import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
+import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Timer;
-import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,27 +38,29 @@ import java.util.Map;
 ///         .add("粘贴",   () -> paste())
 ///         .addDisabled("重命名（只读）")
 ///         .addSeparator()
+///         .addSubmenu("发送到",                 // 二级菜单（0.4.2 起）：悬上去在右边展开
+///                 BsMenuPopup.Item.of("桌面", () -> ...),
+///                 BsMenuPopup.Item.of("U 盘", () -> ...))
 ///         .add("删除",   () -> delete())
 ///         .attach(actor);   // 右键/长按该 actor 即弹出
 ///
 /// // 也可手动弹出（如点击"菜单"按钮）：
 /// contextMenu.show(stage, stageX, stageY);
+/// contextMenu.setItemAlign(Align.left);   // 项靠左排（默认居中；0.4.2 起）
 /// ```
 ///
 /// 实现要点：
-/// - 沿用 `BsMenuPopup` 的 backdrop 方案：透明全屏 actor 捕获"点外部"/Esc 关闭。
-/// - item 用 `TextButton`（style = `bs-menu-item`），事件路径清晰。
-/// - 定位在点击坐标，做边界纠正（下方/右侧不够则翻转）；弹层延后一帧（postRunnable），
-///   避开"在 touchDown 中 addActor 被同一事件移除"的坑。
+/// - 画的、管的都在 `BsMenuPopup` 里（背板、项、二级菜单、对齐），这儿只管"什么时候在哪儿弹"。
+/// - 弹层延后一帧（postRunnable），避开"在 touchDown 中 addActor 被同一事件移除"的坑。
 /// - 触屏无右键 → 用 `Timer` 实现长按；移动超过阈值取消。
 ///
-/// v1 不含：子菜单、键盘上下方向键导航、图标项。可后续扩展。
+/// 不含：键盘上下方向键导航、图标项。可后续扩展。
 /// @author authorZhao
 /// @since 2026-07-16
-@Slf4j
 public class BsContextMenu {
 
-    /// 单个菜单项。
+    /// 单个菜单项（老的那一套，留着兼容）：文字、动作、灰的、分隔线。
+    /// 要二级菜单的用浮层那一套的 `BsMenuPopup.Item`（`add(BsMenuPopup.Item)` / `addSubmenu`）。
     public static final class Item {
         final String text;
         final Runnable action;
@@ -84,30 +82,53 @@ public class BsContextMenu {
     private static final float LONG_PRESS_MOVE_TOL = 16f;
     private static final float ITEM_MIN_W = 140f;
 
-    private final List<Item> items = new ArrayList<>();
+    /// 要画的那些项（浮层那一套的模型；老的那一套 `Item` 加进来的时候换成它）。
+    private final List<BsMenuPopup.Item> items = new ArrayList<>();
     /// 已挂载 actor → listener，用于 detach。
     private final Map<Actor, EventListener> attached = new IdentityHashMap<>();
-
-    private Table root;
-    private Actor backdrop;
-    private boolean open;
+    /// 正开着的那张浮层（真画东西、管背板和二级菜单的）。
+    private BsMenuPopup popup;
+    /// 项上的字怎么对齐：Align.center / left / right。
+    private int itemAlign = Align.center;
     private Runnable onClose;
 
     public BsContextMenu() { this(BsUI.getSkin()); }
 
-    /// skin 参数保留以对齐其它组件 API；实际渲染始终取当前主题 skin（见 `buildAndShow`），
+    /// skin 参数保留以对齐其它组件 API；实际渲染始终取当前主题 skin（见 `BsMenuPopup`），
     /// 因为菜单按需弹出，可能在切主题后才打开，不能缓存构造时的 skin。
     public BsContextMenu(Skin skin) { }
 
     /// 关闭时的回调（点 item / 点外部 / Esc / close() 都触发）。
     public BsContextMenu setOnClose(Runnable onClose) { this.onClose = onClose; return this; }
 
+    /// 项上的字怎么对齐（0.4.2 起）：{@code Align.center}（默认）/ {@code Align.left} / {@code Align.right}。
+    public BsContextMenu setItemAlign(int align) { this.itemAlign = align; return this; }
+
     // =================== 构建菜单项（builder，返回 this）===================
 
-    public BsContextMenu add(String text, Runnable action) { items.add(Item.of(text, action)); return this; }
-    public BsContextMenu addDisabled(String text) { items.add(Item.disabled(text)); return this; }
-    public BsContextMenu addSeparator() { items.add(Item.separator()); return this; }
-    public BsContextMenu addItem(Item item) { if (item != null) items.add(item); return this; }
+    public BsContextMenu add(String text, Runnable action) { items.add(BsMenuPopup.Item.of(text, action)); return this; }
+    public BsContextMenu addDisabled(String text) { items.add(BsMenuPopup.Item.disabled(text)); return this; }
+    public BsContextMenu addSeparator() { items.add(BsMenuPopup.Item.separator()); return this; }
+    public BsContextMenu addItem(Item item) {
+        if (item == null) return this;
+        if (item.separator) items.add(BsMenuPopup.Item.separator());
+        else if (item.disabled) items.add(BsMenuPopup.Item.disabled(item.text));
+        else items.add(BsMenuPopup.Item.of(item.text, item.action));
+        return this;
+    }
+
+    /// 直接加浮层那一套的项（可以是带二级菜单的 `BsMenuPopup.Item.submenu(...)`）。
+    public BsContextMenu add(BsMenuPopup.Item item) {
+        if (item != null) items.add(item);
+        return this;
+    }
+
+    /// 加一项带二级菜单的（0.4.2 起）：悬上去在右边展开 `children`。`children` 里也可以再带二级菜单。
+    public BsContextMenu addSubmenu(String text, BsMenuPopup.Item... children) {
+        items.add(BsMenuPopup.Item.submenu(text, Arrays.asList(children)));
+        return this;
+    }
+
     public BsContextMenu clear() { items.clear(); return this; }
 
     // =================== 挂载 ===================
@@ -144,25 +165,23 @@ public class BsContextMenu {
     /// 在 stage 坐标 `(x, y)` 弹出菜单（左下原点）。可在任何时机直接调用。
     public void show(Stage stage, float x, float y) {
         if (stage == null || items.isEmpty()) return;
-        if (open) close();
-        // postRunnable 延迟一帧：避开"在 touchDown 中 addActor 被同一事件移除"的坑
-        Gdx.app.postRunnable(() -> {
-            if (open) close();  // 防重入
-            buildAndShow(stage, x, y);
+        if (popup != null && popup.isOpen()) popup.close();
+        BsMenuPopup next = new BsMenuPopup(BsUI.getSkin());
+        next.setItemAlign(itemAlign).setMinItemWidth(ITEM_MIN_W);
+        next.setOnClose(() -> {
+            if (onClose != null) onClose.run();
         });
+        popup = next;
+        // postRunnable 延迟一帧（在 showItemsAt 里）：避开"在 touchDown 中 addActor 被同一事件移除"的坑。
+        // 项在调的时候拍下来：调完马上改 items 的不影响这一张
+        next.showItemsAt(stage, x, y, List.copyOf(items));
     }
 
     public void close() {
-        if (!open) return;
-        if (backdrop != null) { backdrop.remove(); backdrop = null; }
-        if (root != null) { root.remove(); root = null; }
-        open = false;
-        if (onClose != null) {
-            try { onClose.run(); } catch (Throwable t) { log.warn("BsContextMenu onClose error", t); }
-        }
+        if (popup != null) popup.close();
     }
 
-    public boolean isOpen() { return open; }
+    public boolean isOpen() { return popup != null && popup.isOpen(); }
 
     // =================== 内部 ===================
 
@@ -214,79 +233,5 @@ public class BsContextMenu {
                 if (longPressTask != null) { longPressTask.cancel(); longPressTask = null; }
             }
         };
-    }
-
-    private void buildAndShow(Stage stage, float x, float y) {
-        // 始终取当前主题 skin：菜单按需弹出，可能在切主题后才打开
-        Skin skin = BsUI.getSkin();
-        // backdrop：透明全屏，捕获"点外部"→关闭，拦截 Esc
-        backdrop = new Actor();
-        backdrop.setBounds(0, 0, stage.getWidth(), stage.getHeight());
-        backdrop.setTouchable(Touchable.enabled);
-        backdrop.addListener(new InputListener() {
-            @Override
-            public boolean touchDown(InputEvent event, float x, float y, int pointer, int button) {
-                close();
-                return true;
-            }
-            @Override
-            public boolean keyDown(InputEvent event, int keycode) {
-                if (keycode == Input.Keys.ESCAPE) { close(); return true; }
-                return false;
-            }
-        });
-
-        root = new Table();
-        root.setBackground(skin.getDrawable("bs-window-bg"));
-        root.setTouchable(Touchable.enabled);
-
-        float fontH = skin.getFont("default").getLineHeight();
-        Color border = skin.get("bs-border", Color.class);
-
-        for (Item it : items) {
-            if (it.separator) {
-                Table sep = new Table();
-                sep.setBackground(BsSkinFactory.drawableOf(border));
-                root.add(sep).growX().height(1f).padTop(4).padBottom(4).row();
-                continue;
-            }
-            TextButton btn = new TextButton(it.text == null ? "" : it.text, skin, "bs-menu-item");
-            btn.setDisabled(it.disabled);
-            final Runnable action = it.action;
-            final boolean disabled = it.disabled;
-            btn.addListener(new ClickListener() {
-                @Override
-                public void clicked(InputEvent event, float x, float y) {
-                    if (disabled) return;
-                    try {
-                        if (action != null) action.run();
-                    } catch (Throwable t) {
-                        log.warn("BsContextMenu item action error", t);
-                    }
-                    close();
-                }
-            });
-            root.add(btn).left().growX().pad(2).minWidth(ITEM_MIN_W).height(fontH + 10).row();
-        }
-
-        root.pack();
-
-        // item 过多时按 stage 高度封顶（v1 不滚动）
-        float maxH = stage.getHeight() * 0.7f;
-        if (root.getHeight() > maxH) root.setHeight(maxH);
-
-        // 边界纠正（左下原点）：下方不够翻上方，右侧越界左移
-        float px = x;
-        float py = y - root.getHeight();
-        if (py < 0) py = y;
-        if (px + root.getWidth() > stage.getWidth()) px = stage.getWidth() - root.getWidth();
-        if (px < 0) px = 0;
-        root.setPosition(px, py);
-
-        stage.addActor(backdrop);
-        stage.addActor(root);
-        stage.setKeyboardFocus(backdrop);
-        root.toFront();
-        open = true;
     }
 }

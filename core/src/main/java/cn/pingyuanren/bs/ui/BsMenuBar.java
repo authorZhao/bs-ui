@@ -16,6 +16,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
+import com.badlogic.gdx.utils.Align;
 import lombok.Getter;
 
 import java.util.ArrayList;
@@ -30,8 +31,12 @@ import java.util.List;
  * BsMenuBar.BsMenu file = bar.addMenu("File");
  * file.addItem("New", () -> ...);
  * file.addItem("Open", () -> ...);
- * file.addSeparator();           // 占位的不可点项（视觉分隔）
+ * file.addSeparator();           // 一道分隔线
+ * BsMenuBar.BsMenu recent = file.addSubmenu("Open Recent");   // 二级菜单（0.4.2 起）：悬上去在右边展开
+ * recent.addItem("a.md", () -> ...);
+ * recent.addItem("b.md", () -> ...);
  * file.addItem("Exit", () -> ...);
+ * bar.setItemAlign(Align.left);  // 下拉里的项靠左排（默认居中；0.4.2 起）
  * }</pre>
  *
  * <p>点击菜单按钮会在按钮下方弹出一个浮层（{@link BsMenuPopup}）显示所有 item；
@@ -41,28 +46,45 @@ import java.util.List;
  */
 public class BsMenuBar extends Table {
 
-    /** 单个菜单项：label + 触发动作。 */
+    /** 单个菜单项：label + 触发动作；也可以是灰的、一道分隔线、带二级菜单的。 */
     public static class BsMenuItem {
         public final String label;
         public final Runnable action;
         public final boolean separator;
+        /** 灰的（看得见、点不动）。 */
+        public final boolean disabled;
+        /** 二级菜单：不是 null 的话这一项悬上去在右边展开它的那些项，自己不做事。 */
+        public final BsMenu submenu;
+
         public BsMenuItem(String label, Runnable action) {
-            this.label = label; this.action = action; this.separator = false;
+            this(label, action, false, false, null);
         }
+
         /** separator 占位项：label 传 null，不可点击。 */
-        public BsMenuItem() { this.label = null; this.action = null; this.separator = true; }
+        public BsMenuItem() {
+            this(null, null, false, true, null);
+        }
+
+        private BsMenuItem(String label, Runnable action, boolean disabled, boolean separator, BsMenu submenu) {
+            this.label = label; this.action = action; this.separator = separator;
+            this.disabled = disabled; this.submenu = submenu;
+        }
     }
 
-    /** 一个菜单（标题 + 触发按钮 + items 列表）。 */
+    /** 一个菜单（标题 + 触发按钮 + items 列表）。二级菜单也是它（没有按钮，不自己弹）。 */
     public static class BsMenu {
         public final String title;
         @Getter
         public final List<BsMenuItem> items = new ArrayList<>();
+        /** 菜单栏上的那个标题按钮；二级菜单没有（null）。 */
         public final TextButton button;
+        private final Skin skin;
+        /** 下拉里各项的字怎么对齐；null = 跟菜单栏的（{@link BsMenuBar#setItemAlign}）。 */
+        Integer itemAlign;
         private BsMenuPopup popup;
 
         public BsMenu(String title, TextButton button, Skin skin) {
-            this.title = title; this.button = button;
+            this.title = title; this.button = button; this.skin = skin;
         }
 
         /** 添加一个可点击项。 */
@@ -71,30 +93,67 @@ public class BsMenuBar extends Table {
             return this;
         }
 
-        /** 添加视觉分隔符（占位、不可点击）。 */
+        /** 添加一个灰的项（看得见、点不动）。 */
+        public BsMenu addDisabled(String label) {
+            items.add(new BsMenuItem(label, null, true, false, null));
+            return this;
+        }
+
+        /** 添加一道分隔线（开头、结尾、连着的那些不画）。 */
         public BsMenu addSeparator() {
             items.add(new BsMenuItem());
             return this;
         }
 
-        /** 在 anchor 按钮下方弹出 items 浮层。 */
+        /**
+         * 添加一项带二级菜单的（0.4.2 起）：下拉里多一项 {@code title}，鼠标悬上去在右边展开它自己的那些项。
+         * 返回的那一个往下 {@link #addItem} / {@link #addSeparator} / {@link #addSubmenu}（三级也行）。
+         */
+        public BsMenu addSubmenu(String title) {
+            BsMenu sub = new BsMenu(title, null, skin);
+            items.add(new BsMenuItem(title, null, false, false, sub));
+            return sub;
+        }
+
+        /** 这一个菜单下拉里的字怎么对齐：{@code Align.center} / {@code Align.left} / {@code Align.right}。 */
+        public BsMenu setItemAlign(int align) {
+            this.itemAlign = align;
+            return this;
+        }
+
+        /** 在 anchor 按钮下方弹出 items 浮层。二级菜单不自己弹（它是上一级悬上去的时候带的）。 */
         public void showPopup() {
-            // 把 separator 过滤掉（ BsList 不支持分隔），仅显示可点击项
-            List<String> labels = new ArrayList<>();
-            List<Runnable> actions = new ArrayList<>();
-            for (BsMenuItem it : items) {
-                if (it.separator) continue;
-                labels.add(it.label);
-                actions.add(it.action);
+            if (button == null || button.getStage() == null) return;
+            List<BsMenuPopup.Item> list = toPopupItems();
+            if (list.isEmpty()) return;
+            if (popup != null && popup.isOpen()) {
+                popup.close();
+                return;
             }
-            if (labels.isEmpty()) return;
-            if (popup != null && popup.isOpen()) { popup.close(); return; }
             popup = new BsMenuPopup(BsUI.getSkin());
+            popup.setItemAlign(itemAlign != null ? itemAlign : Align.center);
             // popup 关闭时（任何路径：点item/外部/Esc）都通知 onClose，让 menu bar 清按钮 checked
             popup.setOnClose(() -> {
                 if (button.isChecked()) button.setChecked(false);
             });
-            popup.show(button.getStage(), button, labels, actions);
+            popup.showItems(button.getStage(), button, list);
+        }
+
+        /** 这一个菜单（连着它的二级、三级）摊成浮层要画的那些项。 */
+        List<BsMenuPopup.Item> toPopupItems() {
+            List<BsMenuPopup.Item> out = new ArrayList<>();
+            for (BsMenuItem it : items) {
+                if (it.separator) {
+                    out.add(BsMenuPopup.Item.separator());
+                } else if (it.submenu != null) {
+                    out.add(BsMenuPopup.Item.submenu(it.label, it.submenu.toPopupItems()));
+                } else if (it.disabled) {
+                    out.add(BsMenuPopup.Item.disabled(it.label));
+                } else {
+                    out.add(BsMenuPopup.Item.of(it.label, it.action));
+                }
+            }
+            return out;
         }
 
         public boolean isPopupOpen() {
@@ -108,11 +167,23 @@ public class BsMenuBar extends Table {
 
     @Getter
     private final List<BsMenu> menus = new ArrayList<>();
+    /** 下拉里各项的字默认怎么对齐：新加的菜单用它；已经加了的拿 {@link #setItemAlign} 一起改。 */
+    private int itemAlign = Align.center;
 
     public BsMenuBar(Skin skin) {
         setBackground(skin.newDrawable("bs-menu-bar-bg"));
         pad(2);
         left();
+    }
+
+    /**
+     * 下拉里各项的字怎么对齐（0.4.2 起）：{@code Align.center}（默认，和以前一样）/ {@code Align.left} / {@code Align.right}。
+     * 已经加了的菜单跟着改，之后加的菜单也用它。只要改一个菜单的用 {@link BsMenu#setItemAlign}。
+     */
+    public BsMenuBar setItemAlign(int align) {
+        itemAlign = align;
+        for (BsMenu m : menus) m.itemAlign = align;
+        return this;
     }
 
     /**
@@ -140,6 +211,7 @@ public class BsMenuBar extends Table {
             btn.add(label);
         }
         BsMenu menu = new BsMenu(title, btn, BsUI.getSkin());
+        menu.itemAlign = itemAlign;
         menus.add(menu);
         // 点击按钮：弹/收浮层（手动管理 checked 视觉，避免 ClickListener over 状态在
         // backdrop 场景下卡死导致按钮变深色）

@@ -23,6 +23,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
+import com.badlogic.gdx.utils.Align;
 import cn.pingyuanren.bs.ui.BsAboutDialog;
 import cn.pingyuanren.bs.ui.BsButton;
 import cn.pingyuanren.bs.ui.BsCheckBox;
@@ -412,13 +413,22 @@ public class BsBasicModules {
     public void fillMenuBar(Table c) {
         c.add(sectionTitle(skin, "MenuBar  —— 菜单栏（点击按钮弹出下拉项）")).row();
 
-        c.add(new Label("点击下方菜单按钮，弹出下拉项；点 item 触发回调，点外部或 Esc 关闭。",
+        c.add(new Label("点击下方菜单按钮，弹出下拉项；点 item 触发回调，点外部或 Esc 关闭。分隔线是一道线；带 ▸ 的项悬上去展开二级菜单。",
                 skin)).padBottom(8).row();
 
         BsMenuBar bar = new BsMenuBar(skin);
         BsMenuBar.BsMenu file = bar.addMenu("File");
         file.addItem("New", () -> setStatus.accept("File → New"));
         file.addItem("Open...", () -> setStatus.accept("File → Open"));
+        // 二级菜单（0.4.2 起）：悬上去在右边展开；里面还能再套
+        BsMenuBar.BsMenu recent = file.addSubmenu("Open Recent");
+        recent.addItem("notes/a.md", () -> setStatus.accept("File → Open Recent → a.md"));
+        recent.addItem("notes/b.md", () -> setStatus.accept("File → Open Recent → b.md"));
+        recent.addSeparator();
+        BsMenuBar.BsMenu more = recent.addSubmenu("更早的");
+        more.addItem("c.md", () -> setStatus.accept("File → Open Recent → 更早的 → c.md"));
+        recent.addItem("Clear", () -> setStatus.accept("File → Open Recent → Clear"));
+        file.addDisabled("Close All（灰的）");
         file.addSeparator();
         file.addItem("Exit", () -> setStatus.accept("File → Exit"));
 
@@ -443,6 +453,20 @@ public class BsBasicModules {
         c.add(bar).growX().row();
 
         c.add(new Label("(状态栏会显示你点过的菜单项)", skin)).padTop(10).row();
+
+        // 项怎么对齐（0.4.2 起）：默认居中（上面那一条），整条菜单栏 setItemAlign(Align.left) 就是靠左
+        c.add(new Label("↓ 同一条菜单栏，项靠左排：bar.setItemAlign(Align.left)；单个菜单用 menu.setItemAlign", skin)).padTop(6).row();
+        BsMenuBar leftBar = new BsMenuBar(skin);
+        leftBar.setItemAlign(Align.left);
+        BsMenuBar.BsMenu leftFile = leftBar.addMenu("File");
+        leftFile.addItem("New", () -> setStatus.accept("靠左 → File → New"));
+        leftFile.addItem("Open Much Longer Item Name...", () -> setStatus.accept("靠左 → File → Open"));
+        BsMenuBar.BsMenu leftRecent = leftFile.addSubmenu("Open Recent");
+        leftRecent.addItem("notes/a.md", () -> setStatus.accept("靠左 → Open Recent → a.md"));
+        leftFile.addSeparator();
+        leftFile.addItem("Exit", () -> setStatus.accept("靠左 → File → Exit"));
+        leftBar.addMenu("Edit").addItem("Undo", () -> setStatus.accept("靠左 → Edit → Undo"));
+        c.add(leftBar).growX().row();
     }
 
     // ============================ ContextMenu（新模块）============================
