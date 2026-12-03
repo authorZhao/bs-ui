@@ -248,16 +248,20 @@ public class BsMenuPopup {
     }
 
     /**
-     * 展开二级菜单（上一级调）：贴着上一级的右边，顶上和上一级那一项对齐；右边放不下就往左展。
-     * 这一层没有自己的背板——上一级的背板管整张菜单，鼠标还得能回到上一级的项上去。
+     * 展开二级菜单（上一级调）：贴着上一级的右边，顶上和上一级那一项对齐；右边放不下就往左展，两边都放不下就贴着右边留在屏幕里
+     * （见 {@link #showNested} 里）。这一层没有自己的背板——上一级的背板管整张菜单，鼠标还得能回到上一级的项上去。
      */
     private void showNested(Stage stage, List<Item> list, Actor anchorItem) {
         root = makeRoot(stage, list);
         items.addAll(list);
         Vector2 at = anchorItem.localToStageCoordinates(new Vector2(0f, anchorItem.getHeight()));
         float x = parent.root.getX() + parent.root.getWidth(), y = at.y - root.getHeight();
-        if (x + root.getWidth() > stage.getWidth()) x = parent.root.getX() - root.getWidth();
-        if (x < 0f) x = 0f;
+        if (x + root.getWidth() > stage.getWidth()) {
+            // 右边放不下：左边放得下就往左展；两边都放不下（二级菜单比剩下的地方还宽）就贴着右边整个留在屏幕里——
+            // 宁可盖住上一级右边的一截（上一级的字在左边的），也不许它伸出屏幕外头去
+            float left = parent.root.getX() - root.getWidth();
+            x = left >= 0f ? left : Math.max(0f, stage.getWidth() - root.getWidth());
+        }
         if (y + root.getHeight() > stage.getHeight()) y = stage.getHeight() - root.getHeight();
         if (y < 0f) y = 0f;
         root.setPosition(x, y);
@@ -330,8 +334,9 @@ public class BsMenuPopup {
             }
         });
 
-        float maxH = stage.getHeight() * MAX_HEIGHT_SHARE;
-        if (content.getHeight() > maxH) {
+        // 最高到舞台的七成：扣掉背景自带的留白（面板的总高才是跟七成比的）
+        float maxH = stage.getHeight() * MAX_HEIGHT_SHARE - frame.getPadTop() - frame.getPadBottom();
+        if (content.getHeight() > maxH && maxH > 0f) {
             ScrollPaneStyle style = scrollStyle(skin);
             scroller = new ScrollPane(content, style);
             scroller.setFlickScroll(false);            // 桌面菜单：滚轮滚，不要拖拽惯性
