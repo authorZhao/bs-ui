@@ -112,17 +112,28 @@ public class BsButtonGroup extends Table {
                 btn.setStyle(skin.get("bs-btn-" + v.name().toLowerCase(),
                         com.badlogic.gdx.scenes.scene2d.ui.TextButton.TextButtonStyle.class));
             } else {
-                // 未选：浅灰填充 + 深灰字（独立 style，避免被 SOLID 的色块覆盖）
+                // 未选：浅灰填充 + 深灰字（独立 style，避免被 SOLID 的色块覆盖）。
+                // 深色主题下那块填充是暗的（见 BsSkinFactory 的 bs-btn-group-inactive），深灰字看不清：字用主题的次要字色
                 com.badlogic.gdx.scenes.scene2d.ui.TextButton.TextButtonStyle inactive =
                         new com.badlogic.gdx.scenes.scene2d.ui.TextButton.TextButtonStyle(
                                 skin.getDrawable("bs-btn-group-inactive"),
                                 skin.getDrawable("bs-menu-title-hover"),
                                 skin.getDrawable("bs-menu-title-hover"),
                                 skin.getFont("default"));
-                inactive.fontColor = new com.badlogic.gdx.graphics.Color(0.35f, 0.35f, 0.4f, 1f);
+                inactive.fontColor = inactiveFontColor(skin);
                 btn.setStyle(inactive);
             }
         } catch (Throwable ignored) {}
+    }
+
+    /** 没选中那一项的字色：浅色主题还是原来那个深灰（不变）；深色主题用主题的次要字色（深灰在暗底上看不清）。 */
+    private static com.badlogic.gdx.graphics.Color inactiveFontColor(Skin skin) {
+        com.badlogic.gdx.graphics.Color darkGray = new com.badlogic.gdx.graphics.Color(0.35f, 0.35f, 0.4f, 1f);
+        if (!skin.has("bs-bg-body", com.badlogic.gdx.graphics.Color.class)) return darkGray;
+        com.badlogic.gdx.graphics.Color body = skin.get("bs-bg-body", com.badlogic.gdx.graphics.Color.class);
+        boolean lightTheme = body.r + body.g + body.b > 2.4f;
+        return lightTheme || !skin.has("bs-text-secondary", com.badlogic.gdx.graphics.Color.class)
+                ? darkGray : skin.get("bs-text-secondary", com.badlogic.gdx.graphics.Color.class);
     }
 
     /** 切换指定索引按钮的 active 状态。 */

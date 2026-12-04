@@ -222,12 +222,18 @@ public final class BsSkinFactory {
             putIfAbsent(skin, "bs-" + name + "-soft-bg", roundRect(softBg, softBg, 6, 0));
         }
 
-        // ButtonGroup inactive 底色
+        // ButtonGroup inactive 底色（没选中的那一项）：次要色往浅处调 88%。
+        // 浅色主题往纯白里调（一直是这么做的，不变）；深色主题再往白里调就是一块亮色，和整体不搭——改成往主题的浮起面底色里调
         Color secondaryMain = skin.get("bs-secondary", Color.class);
+        Color softTarget = skin.has("bs-bg-elevated", Color.class)
+                ? skin.get("bs-bg-elevated", Color.class) : new Color(1f, 1f, 1f, 1f);
+        if (softTarget.r + softTarget.g + softTarget.b > 2.4f) {
+            softTarget = new Color(1f, 1f, 1f, 1f);
+        }
         Color secondarySoftBg = new Color(
-                secondaryMain.r + (1 - secondaryMain.r) * 0.88f,
-                secondaryMain.g + (1 - secondaryMain.g) * 0.88f,
-                secondaryMain.b + (1 - secondaryMain.b) * 0.88f, 1f);
+                secondaryMain.r + (softTarget.r - secondaryMain.r) * 0.88f,
+                secondaryMain.g + (softTarget.g - secondaryMain.g) * 0.88f,
+                secondaryMain.b + (softTarget.b - secondaryMain.b) * 0.88f, 1f);
         putIfAbsent(skin, "bs-btn-group-inactive", roundRect(secondarySoftBg, secondarySoftBg, 6, 0));
 
         Color darkText = tp;
