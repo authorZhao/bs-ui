@@ -92,6 +92,17 @@ public final class BsSkinFactory {
      * <p>已存在的 key 不覆盖（用户提供的 Skin 若已注册同名资源，以用户的为准）。</p>
      */
     public static void augmentWithBsStyles(Skin skin, BsTheme theme) {
+        Skin outer = building;
+        building = skin;                 // 这会儿给这份皮肤建的小纹理都记到它名下（见 SKIN_TEXTURES）
+        try {
+            augmentInto(skin, theme);
+        } finally {
+            building = outer;
+        }
+    }
+
+    /** {@link #augmentWithBsStyles} 的正文（外面那一层只管记"这会儿在给哪份皮肤建纹理"）。 */
+    private static void augmentInto(Skin skin, BsTheme theme) {
         // ===== Step 1: 把主题色注册到 skin Color 桶 =====
         theme.applyColorsToSkin(skin);
 
@@ -131,6 +142,7 @@ public final class BsSkinFactory {
             whitePix.setColor(Color.WHITE);
             whitePix.fill();
             Texture whiteTex = new Texture(whitePix);
+            adopt(whiteTex);
             whitePix.dispose();
             skin.add("white", new NinePatchDrawable(new NinePatch(new TextureRegion(whiteTex), 1, 1, 1, 1)),
                     com.badlogic.gdx.scenes.scene2d.utils.Drawable.class);
@@ -669,6 +681,7 @@ public final class BsSkinFactory {
         int padHex = (borderPx > 0 && fillHex != borderHex) ? borderHex : fillHex;
         padTransparentRGB(pix, padHex);
         Texture tex = new Texture(pix);
+        adopt(tex);
         tex.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
         pix.dispose();
         NinePatch np = new NinePatch(new TextureRegion(tex), corner, corner, corner, corner);
@@ -687,6 +700,7 @@ public final class BsSkinFactory {
         }
         padTransparentRGB(pix, colorToHex(borderColor)); // 同 roundRect：修 fringe
         Texture tex = new Texture(pix);
+        adopt(tex);
         tex.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
         pix.dispose();
         return new NinePatchDrawable(new NinePatch(new TextureRegion(tex), corner, corner, corner, corner));
@@ -951,9 +965,58 @@ public final class BsSkinFactory {
 
     private static com.badlogic.gdx.scenes.scene2d.utils.Drawable toDrawable(Pixmap pix) {
         Texture tex = new Texture(pix);
+        adopt(tex);
         tex.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
         pix.dispose();
         return new com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable(new TextureRegion(tex));
+    }
+
+    // =================== 皮肤自己的小纹理 ===================
+
+    /**
+     * 这会儿正在给哪份皮肤搭样式（{@link #augmentWithBsStyles} 里）；没在搭是 null。
+     * <p>0.4.7 起：{@code augmentWithBsStyles} 给皮肤建的小纹理（圆角 NinePatch、勾选框、箭头、圆点那些）记到
+     * {@link #SKIN_TEXTURES} 里——它们包在 NinePatchDrawable / TextureRegionDrawable 里头，{@code Skin.dispose()} 只放
+     * 实现了 Disposable 的资源，以前谁都不放。换一档界面比例建两套新皮肤，就漏两套（各几十张纹理）。
+     * 别的时候（别的控件自己建的：提示条、徽章、布局后台的缓存）不记，生命周期还是归调用的人。</p>
+     */
+    private static Skin building;
+
+    /** 每份皮肤搭样式的时候建的小纹理。 */
+    private static final com.badlogic.gdx.utils.IdentityMap<Skin, com.badlogic.gdx.utils.Array<Texture>> SKIN_TEXTURES =
+            new com.badlogic.gdx.utils.IdentityMap<>();
+
+    /** 正在给皮肤搭样式的话，这张纹理记到它名下。 */
+    private static void adopt(Texture tex) {
+        if (building == null) return;
+        com.badlogic.gdx.utils.Array<Texture> list = SKIN_TEXTURES.get(building);
+        if (list == null) {
+            list = new com.badlogic.gdx.utils.Array<>();
+            SKIN_TEXTURES.put(building, list);
+        }
+        list.add(tex);
+    }
+
+    /**
+     * 放掉 {@code augmentWithBsStyles} 给这份皮肤建的小纹理——<b>皮肤自己 dispose 之前调</b>（字体那些Disposable
+     * 资源归 {@code Skin.dispose()} 放；这儿只管小纹理）。没给这份皮肤建过就什么都不做。重复调用没事。
+     *
+     * @return 放了几张
+     */
+    public static int disposeSkinTextures(Skin skin) {
+        if (skin == null) return 0;
+        com.badlogic.gdx.utils.Array<Texture> list = SKIN_TEXTURES.remove(skin);
+        if (list == null) return 0;
+        int n = 0;
+        for (Texture tex : list) {
+            try {
+                tex.dispose();
+                n++;
+            } catch (Throwable ignored) {
+                // 已经放过了
+            }
+        }
+        return n;
     }
 
     /**
