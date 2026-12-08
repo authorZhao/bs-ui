@@ -14,6 +14,7 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
@@ -21,6 +22,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Container;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
+import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
@@ -286,8 +288,9 @@ public class BsModal extends Table {
         void play(BsModal modal, Runnable onComplete);
     }
 
-    /** 模态显示：盖 backdrop + 居中加到 stage + 可选入场动画。 */
+    /** 模态显示：盖 backdrop + 居中加到 stage + 可选入场动画。滚轮的焦点也归它（见下面）。 */
     public void showModal(Stage stage) {
+        boolean first = getStage() == null;
         // 先 pack 拿到自身尺寸
         pack();
 
@@ -308,6 +311,14 @@ public class BsModal extends Table {
         stage.addActor(this);
         centerOn(stage);
         toFront();
+
+        // 滚轮归它（0.4.8）：libGDX 的舞台把滚轮事件交给 scrollFocus——最后一次点过 / 悬停过的滚动面板，不问鼠标这会儿在哪儿。
+        // 不接管的话小窗口开着、滚轮照样滚底下的东西（gdx-md 里偏好设置开着能滚底下的大纲和正文，用户 2026-12-08 报的）。
+        // 里头有滚动面板就把焦点给离窗口最近的那个（一滚就是滚它的内容）；没有就给窗口自己——它不处理滚轮，什么都滚不着。
+        // 关的时候还回去（见 doRemove）。
+        if (first) scrollFocusBefore = stage.getScrollFocus();
+        ScrollPane pane = topmostScrollPane(this);
+        stage.setScrollFocus(pane != null ? pane : this);
 
         // 入场动画
         if (enterAnimation != null) {
@@ -344,12 +355,45 @@ public class BsModal extends Table {
 
     /** 真正 remove（动画结束后调用，或无动画时直接调）。 */
     private void doRemove() {
+        Stage stage = getStage();
+        boolean owned = stage != null && ownsScrollFocus(stage.getScrollFocus());
         remove();
         if (backdrop != null) {
             backdrop.remove();
             backdrop = null;
         }
         closing = false;
+        // 滚轮的焦点还回去：还被这个窗口拿着的话（窗口自己，或者它里头的滚动面板——跟着一起摘下来了，不清掉它还会接着收滚轮）。
+        // 业务方自己换给了别人的就不动
+        if (owned) {
+            stage.setScrollFocus(scrollFocusBefore != null && scrollFocusBefore.getStage() == stage ? scrollFocusBefore : null);
+        }
+        scrollFocusBefore = null;
+    }
+
+    /** 开它之前谁拿着滚轮的焦点（关的时候还回去）。 */
+    private Actor scrollFocusBefore;
+
+    /** {@code focus} 是不是这个窗口，或者它里头的东西。 */
+    private boolean ownsScrollFocus(Actor focus) {
+        for (Actor a = focus; a != null; a = a.getParent()) if (a == this) return true;
+        return false;
+    }
+
+    /**
+     * {@code root} 里头（不算它自己）离它最近的滚动面板：一层一层往里找，先找到的是最外层的那个——
+     * 内容的滚动区，不是里头下拉框自带的那个列表。没有是 null。
+     */
+    private static ScrollPane topmostScrollPane(Actor root) {
+        if (!(root instanceof Group group)) return null;
+        java.util.ArrayDeque<Actor> queue = new java.util.ArrayDeque<>();
+        group.getChildren().forEach(queue::addLast);
+        while (!queue.isEmpty()) {
+            Actor a = queue.pollFirst();
+            if (a instanceof ScrollPane pane) return pane;
+            if (a instanceof Group inner) inner.getChildren().forEach(queue::addLast);
+        }
+        return null;
     }
 
     /**
