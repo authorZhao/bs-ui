@@ -207,8 +207,15 @@ public final class BsSkinFactory {
         // CheckBox / RadioButton
         putIfAbsent(skin, "bs-check-off", checkboxDrawable(false, bd, bs));
         putIfAbsent(skin, "bs-check-on",  checkboxDrawable(true, primary));
-        putIfAbsent(skin, "bs-radio-off", radioDrawable(false, bd, bs));
-        putIfAbsent(skin, "bs-radio-on",  radioDrawable(true, primary));
+        // 单选框六种状态的图标（画法在下面"单选框图标"那一段）。皮肤包（json + 图集）里带来的 bs-radio-off / bs-radio-on
+        // 照旧留着用；悬停、禁用这四张图集里没有，这儿补上
+        RadioColors radio = radioColors(skin);
+        putIfAbsent(skin, "bs-radio-off", radioDrawable(RadioState.OFF, radio));
+        putIfAbsent(skin, "bs-radio-on", radioDrawable(RadioState.ON, radio));
+        putIfAbsent(skin, "bs-radio-over", radioDrawable(RadioState.OVER, radio));
+        putIfAbsent(skin, "bs-radio-on-over", radioDrawable(RadioState.ON_OVER, radio));
+        putIfAbsent(skin, "bs-radio-off-disabled", radioDrawable(RadioState.OFF_DISABLED, radio));
+        putIfAbsent(skin, "bs-radio-on-disabled", radioDrawable(RadioState.ON_DISABLED, radio));
 
         // ===== Step 5: 6 色基础 NinePatch + 派生色 =====
         // 直接从 skin Color 桶取色，调 BsTheme 派生算法（lighten/darken）
@@ -388,13 +395,21 @@ public final class BsSkinFactory {
                     font, darkText);
             putStyle(skin, "default", cb);
         }
-        if (!skin.has("radio", CheckBoxStyle.class)) {
-            CheckBoxStyle rb = new CheckBoxStyle(
-                    skin.getDrawable("bs-radio-off"),
-                    skin.getDrawable("bs-radio-on"),
-                    font, darkText);
-            putStyle(skin, "radio", rb);
+        // 单选框的样式：六种状态的图标都得有。皮肤包里带着的也补全——libGDX 1.14 的 CheckBox 禁用的时候样式里没有 disabled 那两张，
+        // 图标就整个不画了；悬停那两张缺了就是没有反馈。只补空着的；用的是自己另画的图标（不是 bs-radio-off / bs-radio-on）的样式不碰
+        boolean newRadioStyle = !skin.has("radio", CheckBoxStyle.class);
+        CheckBoxStyle radioStyle = newRadioStyle
+                ? new CheckBoxStyle(skin.getDrawable("bs-radio-off"), skin.getDrawable("bs-radio-on"), font, darkText)
+                : skin.get("radio", CheckBoxStyle.class);
+        if (newRadioStyle || (radioStyle.checkboxOff == skin.getDrawable("bs-radio-off")
+                && radioStyle.checkboxOn == skin.getDrawable("bs-radio-on"))) {
+            if (radioStyle.checkboxOver == null) radioStyle.checkboxOver = skin.getDrawable("bs-radio-over");
+            if (radioStyle.checkboxOnOver == null) radioStyle.checkboxOnOver = skin.getDrawable("bs-radio-on-over");
+            if (radioStyle.checkboxOffDisabled == null) radioStyle.checkboxOffDisabled = skin.getDrawable("bs-radio-off-disabled");
+            if (radioStyle.checkboxOnDisabled == null) radioStyle.checkboxOnDisabled = skin.getDrawable("bs-radio-on-disabled");
+            if (radioStyle.disabledFontColor == null) radioStyle.disabledFontColor = td;
         }
+        if (newRadioStyle) putStyle(skin, "radio", radioStyle);
         if (!skin.has("default-horizontal", SliderStyle.class)) {
             putStyle(skin, "default-horizontal", new SliderStyle(
                     skin.getDrawable("bs-slider-bg"),
@@ -869,56 +884,136 @@ public final class BsSkinFactory {
         return checkboxDrawable(checked, Color.GRAY, Color.WHITE, primary);
     }
 
-    /** RadioButton 图标：未选 = 圆环；选中 = 圆环 + 中心实心圆点。 */
-    /** RadioButton Pixmap（24×24）。供 BsSkinExporter 复用同一算法。 */
-    static Pixmap radioPixmap(boolean checked, Color border, Color surface, Color primary) {
-        // 2× 超采样：在 48×48 上画圆（边缘锯齿少），再 box-filter 降回 24×24（抗锯齿）
-        int ss = 2;
-        int big = 24 * ss;
-        Pixmap hi = new Pixmap(big, big, Pixmap.Format.RGBA8888);
-        hi.setBlending(Blending.None);
-        int r = 11 * ss, cx = 12 * ss, cy = 12 * ss;
-        hi.setColor(border);
-        hi.fillCircle(cx, cy, r);
-        hi.setColor(surface);
-        hi.fillCircle(cx, cy, r - 2 * ss);
-        if (checked) {
-            hi.setColor(primary);
-            hi.fillCircle(cx, cy, 5 * ss);
+    // =================== 单选框图标 ===================
+
+    /** 单选框图标画成多大（像素，正方形）。圆的直径 22，四周各留 1 像素：Linear 过滤的时候贴图边上不会和外面的透明像素混出暗边。 */
+    static final int RADIO_SIZE = 24;
+
+    /**
+     * 单选框图标的几种状态；皮肤里的名字是 {@code bs-radio-} 加这个名字的小写写法（{@code ON_OVER} 对应 {@code bs-radio-on-over}）：
+     * 没选中、选中、没选中 + 悬停、选中 + 悬停、没选中 + 禁用、选中 + 禁用。
+     */
+    enum RadioState { OFF, ON, OVER, ON_OVER, OFF_DISABLED, ON_DISABLED }
+
+    /** {@code bs-radio-xxx} 对应的状态；不是单选框的名字、或者是不认识的变体 = null。 */
+    static RadioState radioStateOf(String key) {
+        if (!key.startsWith("bs-radio-")) return null;
+        String suffix = key.substring("bs-radio-".length()).replace('-', '_').toUpperCase(java.util.Locale.ROOT);
+        for (RadioState s : RadioState.values()) {
+            if (s.name().equals(suffix)) return s;
         }
-        // 2×2 box filter 降采样到 24×24
-        Pixmap pix = new Pixmap(24, 24, Pixmap.Format.RGBA8888);
-        for (int y = 0; y < 24; y++) {
-            for (int x = 0; x < 24; x++) {
-                int p00 = hi.getPixel(x * ss, y * ss);
-                int p10 = hi.getPixel(x * ss + 1, y * ss);
-                int p01 = hi.getPixel(x * ss, y * ss + 1);
-                int p11 = hi.getPixel(x * ss + 1, y * ss + 1);
-                int rr = ((p00 >>> 24 & 0xFF) + (p10 >>> 24 & 0xFF) + (p01 >>> 24 & 0xFF) + (p11 >>> 24 & 0xFF)) >> 2;
-                int gg = ((p00 >>> 16 & 0xFF) + (p10 >>> 16 & 0xFF) + (p01 >>> 16 & 0xFF) + (p11 >>> 16 & 0xFF)) >> 2;
-                int bb = ((p00 >>> 8 & 0xFF) + (p10 >>> 8 & 0xFF) + (p01 >>> 8 & 0xFF) + (p11 >>> 8 & 0xFF)) >> 2;
-                int aa = ((p00 & 0xFF) + (p10 & 0xFF) + (p01 & 0xFF) + (p11 & 0xFF)) >> 2;
-                pix.drawPixel(x, y, (rr << 24) | (gg << 16) | (bb << 8) | aa);
+        return null;
+    }
+
+    /** 单选框图标用的几个颜色（{@link #radioColors} 从皮肤的颜色桶里取）。 */
+    static final class RadioColors {
+        /** 没选中时的圆环。 */
+        final Color ring;
+        /** 圆里的底。 */
+        final Color surface;
+        /** 选中时的圆环和圆点。 */
+        final Color primary;
+        /** 没选中、鼠标悬着的时候的圆环：深色主题往亮里调、浅色主题往暗里调（和底的对比都变大）。 */
+        final Color ringHover;
+        /** 选中、鼠标悬着的时候的圆环和圆点（同按钮：往亮里调一点）。 */
+        final Color primaryHover;
+        /** 禁用时的圆环和圆点。 */
+        final Color disabled;
+
+        RadioColors(Color ring, Color surface, Color primary, Color ringHover, Color primaryHover, Color disabled) {
+            this.ring = ring;
+            this.surface = surface;
+            this.primary = primary;
+            this.ringHover = ringHover;
+            this.primaryHover = primaryHover;
+            this.disabled = disabled;
+        }
+    }
+
+    /**
+     * 单选框的颜色，都从皮肤的颜色桶里取：圆环 = bs-border，底 = bs-bg-surface，选中 = bs-primary，禁用 = bs-text-disabled；
+     * 悬停的那两个现调。主题是深是浅看 bs-bg-body 的亮度。
+     * <p>2026-12-10 以前选中的那张走的是另一个重载，圆环和底写死了灰、白、不跟主题走：深色主题里选中的单选框是一圈白环套个蓝点。</p>
+     */
+    static RadioColors radioColors(Skin skin) {
+        Color ring = skin.get("bs-border", Color.class);
+        Color primary = skin.get("bs-primary", Color.class);
+        boolean dark = isDark(skin.get("bs-bg-body", Color.class));
+        return new RadioColors(ring, skin.get("bs-bg-surface", Color.class), primary,
+                dark ? BsTheme.lighten(ring, 0.16f) : BsTheme.darken(ring, 0.12f),
+                BsTheme.lighten(primary, 0.07f),
+                skin.get("bs-text-disabled", Color.class));
+    }
+
+    /** 这个底色算深色主题吗（亮度的加权平均不到一半）。 */
+    private static boolean isDark(Color c) {
+        return c.r * 0.299f + c.g * 0.587f + c.b * 0.114f < 0.5f;
+    }
+
+    /**
+     * 单选框图标（{@link #RADIO_SIZE} 见方）：一行一个像素、从上到下，每行里从左到右，RGBA8888（Pixmap 的写法，R 在最高的 8 位）。
+     * <p>画的是：圆环 2 像素粗（半径 11 到 9），圆里铺底色，选中的在正中再加一个半径 5 的圆点。每个像素里均匀撒
+     * {@code samples × samples} 个点数覆盖率（抗锯齿），边上是一段平的渐变。以前是 2 倍超采样再 4 点取平均，边上只有 4 档透明度，
+     * 圆环看着一圈毛刺。</p>
+     */
+    static int[] radioGlyph(RadioState state, RadioColors c, int samples) {
+        boolean on = state == RadioState.ON || state == RadioState.ON_OVER || state == RadioState.ON_DISABLED;
+        Color ring = state == RadioState.OVER ? c.ringHover
+                : state == RadioState.ON_OVER ? c.primaryHover
+                : state == RadioState.OFF_DISABLED || state == RadioState.ON_DISABLED ? c.disabled
+                : on ? c.primary : c.ring;
+        Color dot = state == RadioState.ON_OVER ? c.primaryHover
+                : state == RadioState.ON_DISABLED ? c.disabled : c.primary;
+        float cx = RADIO_SIZE / 2f, cy = cx;
+        float rOuter = 11f, rInner = 9f, rDot = 5f;
+        int[] out = new int[RADIO_SIZE * RADIO_SIZE];
+        int total = samples * samples;
+        for (int y = 0; y < RADIO_SIZE; y++) {
+            for (int x = 0; x < RADIO_SIZE; x++) {
+                int kOuter = 0, kRing = 0, kDot = 0;       // 落在圆里 / 圆环上 / 圆点里的点数
+                for (int sy = 0; sy < samples; sy++) {
+                    float dy = y + (sy + 0.5f) / samples - cy;
+                    for (int sx = 0; sx < samples; sx++) {
+                        float d = (float) Math.hypot(x + (sx + 0.5f) / samples - cx, dy);
+                        if (d >= rOuter) continue;
+                        kOuter++;
+                        if (d >= rInner) kRing++;
+                        else if (on && d < rDot) kDot++;
+                    }
+                }
+                float aOuter = kOuter / (float) total, aRing = kRing / (float) total, aDot = kDot / (float) total;
+                int a = Math.round(aOuter * 255);
+                // 这个像素里底色、圆环、圆点各占的地方合成一个颜色，透明度 = 圆的覆盖率。全透明的像素 RGB 填成圆环的颜色：
+                // Linear 过滤到边上的时候不会和透明像素混出发暗的一圈
+                float wSurface = aOuter - aRing - aDot;
+                float scale = a == 0 ? 255f : 255f / aOuter;
+                int rr = Math.round((a == 0 ? ring.r : c.surface.r * wSurface + ring.r * aRing + dot.r * aDot) * scale);
+                int gg = Math.round((a == 0 ? ring.g : c.surface.g * wSurface + ring.g * aRing + dot.g * aDot) * scale);
+                int bb = Math.round((a == 0 ? ring.b : c.surface.b * wSurface + ring.b * aRing + dot.b * aDot) * scale);
+                out[y * RADIO_SIZE + x] = (clamp255(rr) << 24) | (clamp255(gg) << 16) | (clamp255(bb) << 8) | clamp255(a);
             }
         }
-        hi.dispose();
-        padTransparentRGB(pix, colorToHex(surface));
+        return out;
+    }
+
+    private static int clamp255(int v) {
+        return v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+
+    /** 单选框图标的 Pixmap（{@link #RADIO_SIZE} 见方）。运行时建皮肤和导出皮肤包（{@link BsSkinExporter}）用的都是它，两边的像素一样。 */
+    static Pixmap radioPixmap(RadioState state, RadioColors colors) {
+        int[] glyph = radioGlyph(state, colors, 16);
+        Pixmap pix = new Pixmap(RADIO_SIZE, RADIO_SIZE, Pixmap.Format.RGBA8888);
+        for (int y = 0; y < RADIO_SIZE; y++) {
+            for (int x = 0; x < RADIO_SIZE; x++) {
+                pix.drawPixel(x, y, glyph[y * RADIO_SIZE + x]);
+            }
+        }
         return pix;
     }
 
-    private static com.badlogic.gdx.scenes.scene2d.utils.Drawable radioDrawable(
-            boolean checked, Color border, Color surface, Color primary) {
-        return toDrawable(radioPixmap(checked, border, surface, primary));
-    }
-
-    private static com.badlogic.gdx.scenes.scene2d.utils.Drawable radioDrawable(
-            boolean checked, Color border, Color surface) {
-        return radioDrawable(checked, border, surface, new Color(0x0D/255f, 0x6E/255f, 0xFD/255f, 1f));
-    }
-
-    private static com.badlogic.gdx.scenes.scene2d.utils.Drawable radioDrawable(
-            boolean checked, Color primary) {
-        return radioDrawable(checked, Color.GRAY, Color.WHITE, primary);
+    private static com.badlogic.gdx.scenes.scene2d.utils.Drawable radioDrawable(RadioState state, RadioColors colors) {
+        return toDrawable(radioPixmap(state, colors));
     }
 
     private static void drawThickLine(Pixmap pix, int x1, int y1, int x2, int y2, int thickness) {

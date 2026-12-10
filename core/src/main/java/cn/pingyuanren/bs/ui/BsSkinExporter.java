@@ -391,7 +391,7 @@ public final class BsSkinExporter {
      * 这样导出的 png/atlas 直接就是圆角 + 9-patch split，普通 load() 即可使用，
      * 不再依赖 augmentWithBsStyles 重画。
      *
-     * <p>非圆角类型（white / cursor / v-line / arrow / checkbox / radio）保留直角占位。</p>
+     * <p>非圆角类型（white / cursor / v-line / arrow / checkbox / radio 的六种状态）保留直角占位。</p>
      *
      * @param splitOut  出参：返回此 region 的 NinePatch split 值（corner）；
      *                  0 表示不写 split（普通 TextureRegion）；null 表示调用方不关心
@@ -450,12 +450,13 @@ public final class BsSkinExporter {
             // checkbox / radio：复用 BsSkinFactory 工厂，确保勾形完整
             if (splitOut != null) splitOut[0] = 0;
             boolean isOn = key.endsWith("-on");
-            boolean isRadio = key.startsWith("bs-radio-");
             Color primary = colorOf(skin, "bs-primary");
             Color border = colorOf(skin, "bs-border");
             Color surface = colorOf(skin, "bs-bg-elevated");
-            return isRadio
-                    ? BsSkinFactory.radioPixmap(isOn, border, surface, primary)
+            // 单选框六种状态（2026-12-10）：颜色和运行时建皮肤是同一处取的，导出来的像素才和运行时画的一样
+            BsSkinFactory.RadioState radio = BsSkinFactory.radioStateOf(key);
+            return radio != null
+                    ? BsSkinFactory.radioPixmap(radio, BsSkinFactory.radioColors(skin))
                     : BsSkinFactory.checkboxPixmap(isOn, border, surface, primary);
         }
         if (key.equals("bs-circle")) {
