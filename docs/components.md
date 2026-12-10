@@ -29,7 +29,7 @@ libGDX `com.badlogic.gdx.scenes.scene2d.ui` 自带约 **16 个**组件：`Button
 | **BsButton** | `TextButton` | Bootstrap5 风格按钮 | 三维样式：`Variant`(8 色) × `Style`(SOLID/OUTLINE/GHOST) × `Size`(SM/MD/LG)；`setIcon(Drawable)` 图标支持；修复原生点击 toggle 的怪行为（OUTLINE/GHOST 改为 momentary） |
 | **BsButtonGroup** | `Table` | 按钮组 / 分段选择器 | 支持 SINGLE/MULTI 互斥；active 视觉自动切换实心/描边 |
 | **BsBadgeButton** | `Group` | 带角标的按钮 | BsButton + BsBadge 组合，角标右上角溢出约 10px |
-| **BsCheckBox** | `CheckBox` | 方框勾选 | 薄封装，用 bs-ui skin 样式 |
+| **BsCheckBox** | `CheckBox` | 方框勾选 | 薄封装，用 bs-ui skin 样式：圆角方框（没勾 = 边线色的边框 + 底色，勾上 = 主色铺满 + 白色的勾），图标画的时候逐像素算覆盖率（没有锯齿），和文字之间留 6 像素；悬停、禁用各有一套图标（禁用时边框 / 底色 / 文字都换成 bs-text-disabled）。皮肤包（json + 图集）里样式缺的那几张建皮肤时自动补上 |
 | **BsRadioButton** | `CheckBox` | 圆形单选 | `"radio"` 样式：圆形图标（没选中 = 边线色的圆环，选中 = 主色的圆环 + 正中一个圆点），和文字之间留 6 像素；悬停、禁用各有一套图标（禁用时圆环、圆点、文字都换成 bs-text-disabled）。图标的颜色都跟着主题走，皮肤包（json + 图集）里样式缺的那几张建皮肤时自动补上 |
 | **BsRadioButtonGroup** | 普通类 | 单选互斥组 | 用 libGDX `ButtonGroup` 强制互斥，修复旧版 static GROUP 多屏共享问题 |
 | **BsSwitch** | `Table` | iOS 风格滑动开关 | **libGDX 无此组件**。自绘 Track + 滑块，`Actions.moveTo` 平滑滑动 |
