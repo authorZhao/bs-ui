@@ -183,12 +183,9 @@ public class BsMenuPopup {
         root = makeRoot(stage, list);
         items.addAll(list);
 
-        // 定位：默认放按钮下方；下方不够则翻到按钮上方
+        // 定位：默认放按钮下方；下方不够则翻到按钮上方（翻上去也不许伸出舞台的顶，见 placeY）
         float x = btnPos.x;
-        float y = btnBottom - root.getHeight();
-        if (y < 0) {
-            y = btnTop;
-        }
+        float y = placeY(stage, btnBottom - root.getHeight(), btnTop, root.getHeight());
         if (x + root.getWidth() > stage.getWidth()) {
             x = stage.getWidth() - root.getWidth();
         }
@@ -199,6 +196,18 @@ public class BsMenuPopup {
         stage.addActor(root);
         stage.setKeyboardFocus(backdrop);
         open = true;
+    }
+
+    /**
+     * 竖着放在哪儿（2026-12-10，0.4.9）。{@code below} = 放在按钮 / 点的下头，{@code above} = 下头放不下、翻到上头。
+     * 翻到上头又伸出了舞台的顶（点在窗口的下半截、菜单比点上头的地方还高），或者菜单比舞台还高：贴着顶 / 贴着底。
+     * <b>菜单不许伸出窗口外头去</b>：右键菜单的项多了以后装进滚动面板（最多到舞台的七成），窗口矮的时候（800 像素）
+     * 在下半截点开它，翻到上头那一截顶上几项就在窗口外头了——看不见也点不着（gdx-md 的出图看出来的：面板下沿 526、上沿 1086、窗口高 800）。
+     */
+    private static float placeY(Stage stage, float below, float above, float height) {
+        float y = below >= 0f ? below : above;
+        if (y + height > stage.getHeight()) y = stage.getHeight() - height;
+        return Math.max(0f, y);
     }
 
     /**
@@ -232,10 +241,9 @@ public class BsMenuPopup {
         root = makeRoot(stage, list);
         items.addAll(list);
 
-        // 边界纠正（默认左下原点定位，超出 stage 则向左/下调整）
+        // 边界纠正（默认左下原点定位，超出 stage 则向左 / 下调整；翻到上头也不许伸出顶，见 placeY）
         float px = x;
-        float py = y - root.getHeight();
-        if (py < 0) py = y;  // 上方空间不够，往上弹
+        float py = placeY(stage, y - root.getHeight(), y, root.getHeight());
         if (px + root.getWidth() > stage.getWidth()) px = stage.getWidth() - root.getWidth();
         if (px < 0) px = 0;
         root.setPosition(px, py);
