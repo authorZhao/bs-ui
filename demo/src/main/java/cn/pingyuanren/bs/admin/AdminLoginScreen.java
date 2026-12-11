@@ -16,6 +16,7 @@ import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import cn.pingyuanren.bs.ui.BsQuadBatch;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
@@ -56,7 +57,7 @@ public class AdminLoginScreen extends ScreenAdapter {
     public AdminLoginScreen(AdminApp app) {
         this.app = app;
         this.skin = app.getSkin();
-        this.stage = new Stage(new ScreenViewport());
+        this.stage = new Stage(new ScreenViewport(), new BsQuadBatch());
         buildLayout();
     }
 

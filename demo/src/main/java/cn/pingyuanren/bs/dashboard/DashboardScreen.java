@@ -16,6 +16,7 @@ import com.badlogic.gdx.Screen;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import cn.pingyuanren.bs.ui.BsQuadBatch;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.utils.FloatArray;
@@ -101,7 +102,7 @@ public class DashboardScreen implements Screen {
 
     @Override
     public void show() {
-        stage = new Stage(new ScreenViewport());
+        stage = new Stage(new ScreenViewport(), new BsQuadBatch());
         Gdx.input.setInputProcessor(stage);
         Skin skin = BsUI.getSkin();
         bigNum = skin.has("font-big-num", BitmapFont.class) ? skin.get("font-big-num", BitmapFont.class) : null;

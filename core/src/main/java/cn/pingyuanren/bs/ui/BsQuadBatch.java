@@ -1,0 +1,943 @@
+/*
+ * bs-ui — Bootstrap 风格的 libGDX Scene2D UI 组件库
+ * Copyright (c) 2026 bs-ui contributors
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ *
+ * Project home: https://github.com/authorZhao/bs-ui
+ */
+package cn.pingyuanren.bs.ui;
+
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.GL20;
+import com.badlogic.gdx.graphics.Mesh;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.VertexAttribute;
+import com.badlogic.gdx.graphics.VertexAttributes.Usage;
+import com.badlogic.gdx.graphics.g2d.Batch;
+import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.badlogic.gdx.graphics.glutils.ShaderProgram;
+import com.badlogic.gdx.math.Affine2;
+import com.badlogic.gdx.math.MathUtils;
+import com.badlogic.gdx.math.Matrix4;
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * 能画 <b>GPU 距离场形状</b>的批处理器（照 GPUI 画四边形的路子），可以顶替 {@link SpriteBatch} 交给 {@code Stage}：
+ * 贴图的字、九宫格照常画，圆角矩形、椭圆、扇形 / 环扇这些形状<b>混在同一批顶点里一起画</b>，不切着色器、不多一次绘制。
+ * 形状的边由片元着色器按"像素中心离边多远"算覆盖度，是一道一个屏幕像素宽的渐变——真曲线，多大的尺寸、什么界面比例、
+ * 停在小数位置上都不出锯齿。
+ *
+ * <p>和 {@link BsQuad}（一块一块地借 SpriteBatch 画）的分别：那个适合一个窗口里几十块；这个是成片用的——
+ * 所有按钮的底、一整张文本绘图。{@code BsQuad.roundRect} 碰到 BsQuadBatch 会直接走这儿。</p>
+ *
+ * <p>用法：</p>
+ * <pre>{@code
+ * stage = new Stage(new ScreenViewport(), new BsQuadBatch());     // 交给 Stage（没有 GL 的无头自检里别建它）
+ * ...
+ * if (batch instanceof BsQuadBatch quads) {
+ *     quads.roundRect(x, y, w, h, 8f, fill, border, 1f);
+ * }
+ * }</pre>
+ *
+ * <p><b>支持得不如 SpriteBatch 全的地方</b>：不能换着色器（一批里混着形状，换了就对不上顶点格式；调 {@link #setShader}
+ * 是没有用的，记一条警告）；形状的颜色是明明白白给的，不乘 {@link #setColor} 的那个色。
+ * 着色器编不过、网格建不出来的时候，它退成一个普通的 SpriteBatch：贴图照常画，形状不画。</p>
+ *
+ * @author authorZhao
+ * @since 2026-12-11
+ */
+@Slf4j
+public final class BsQuadBatch implements Batch {
+
+    /** 一个顶点几个数：x、y、颜色（打包的）、u、v、形状参数 8 个、填充色（打包的）。 */
+    static final int VERTEX_SIZE = 14;
+    private static final int MAX_VERTICES = 16000;
+    private static final int MAX_INDICES = MAX_VERTICES / 4 * 6;
+
+    /** 形状的种类（顶点里"形状参数"的头一个数）：贴图、圆角矩形、椭圆、扇形 / 环扇。 */
+    static final int SPRITE = 0, ROUND_RECT = 1, OVAL = 2, SECTOR = 3, DIAMOND = 4;
+
+    private static final String VERTEX = "attribute vec2 " + ShaderProgram.POSITION_ATTRIBUTE + ";\n" //
+            + "attribute vec4 " + ShaderProgram.COLOR_ATTRIBUTE + ";\n" //
+            + "attribute vec2 " + ShaderProgram.TEXCOORD_ATTRIBUTE + "0;\n" //
+            + "attribute vec4 a_shape0;\n" //
+            + "attribute vec4 a_shape1;\n" //
+            + "attribute vec4 a_fill;\n" //
+            + "uniform mat4 u_projTrans;\n" //
+            + "varying vec4 v_color;\n"                                // 贴图的色 / 形状的边线色
+            + "varying vec2 v_local;\n"                               // 贴图：贴图坐标；形状：离形状中心的横竖距离
+            + "varying vec4 v_shape0;\n"                              // 种类、半宽、半高、圆角半径
+            + "varying vec4 v_shape1;\n"                              // 边线粗细……；扇形：外半径、内半径、起始角、终止角
+            + "varying vec4 v_fill;\n"                                // 形状的填充色
+            + "void main() {\n" //
+            + "  v_color = vec4(" + ShaderProgram.COLOR_ATTRIBUTE + ".rgb, " + ShaderProgram.COLOR_ATTRIBUTE + ".a * (255.0 / 254.0));\n" // 同 SpriteBatch 自己的着色器
+            + "  v_fill = vec4(a_fill.rgb, a_fill.a * (255.0 / 254.0));\n" //
+            + "  v_local = " + ShaderProgram.TEXCOORD_ATTRIBUTE + "0;\n" //
+            + "  v_shape0 = a_shape0;\n" //
+            + "  v_shape1 = a_shape1;\n" //
+            + "  gl_Position = u_projTrans * vec4(" + ShaderProgram.POSITION_ATTRIBUTE + ", 0.0, 1.0);\n" //
+            + "}\n";
+
+    /** 片元着色器（GLSL ES 1.0 写的，桌面 / 安卓 / 网页都能编；不用导数扩展）。 */
+    private static final String FRAGMENT = "#ifdef GL_ES\n" //
+            + "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" //
+            + "precision highp float;\n" //
+            + "#else\n" //
+            + "precision mediump float;\n" //
+            + "#endif\n" //
+            + "#endif\n" //
+            + "varying vec4 v_color;\n" //
+            + "varying vec2 v_local;\n" //
+            + "varying vec4 v_shape0;\n" //
+            + "varying vec4 v_shape1;\n" //
+            + "varying vec4 v_fill;\n" //
+            + "uniform sampler2D u_texture;\n" //
+            + "uniform vec2 u_pixel;\n"                                // 一个屏幕像素在这批坐标里有多大（横、竖各一个数）
+            + "\n" //
+            + "// 被形状盖住了多少：像素的中心正好在边上算一半，往里、往外各半个像素是一道平的渐变\n" //
+            + "float cover(float d) {\n" //
+            + "  return clamp(0.5 - d / max(u_pixel.x, u_pixel.y), 0.0, 1.0);\n" //
+            + "}\n" //
+            + "\n" //
+            + "// 点到椭圆边的一阶近似的距离（里头是负的 / 零，外头是正的）；ab 是半轴\n" //
+            + "float ovalDistance(vec2 p, vec2 ab) {\n" //
+            + "  float f = dot(p / ab, p / ab) - 1.0;\n" //
+            + "  vec2 g = p / (ab * ab);\n" //
+            + "  return f / max(2.0 * length(g), 0.0001);\n" //
+            + "}\n" //
+            + "\n" //
+            + "void main() {\n" //
+            + "  float kind = v_shape0.x;\n" //
+            + "  if (kind < 0.5) {\n"                                  // 贴图
+            + "    gl_FragColor = v_color * texture2D(u_texture, v_local);\n" //
+            + "    return;\n" //
+            + "  }\n" //
+            + "  vec2 halfSize = v_shape0.yz;\n" //
+            + "  float fill;\n" //
+            + "  float inner = 1.0;\n"                                 // 边线里头的部分盖住了多少
+            + "  if (kind < 1.5) {\n"                                  // 圆角矩形：v_shape0.w 圆角半径；v_shape1.x 边线粗细（0 = 没有）
+            + "    vec2 q = abs(v_local) - halfSize + v_shape0.w;\n" //
+            + "    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - v_shape0.w;\n" // 同 GPUI 的 quad_sdf_impl
+            + "    fill = cover(d);\n" //
+            + "    if (v_shape1.x > 0.0) inner = cover(d + v_shape1.x);\n" //
+            + "  } else if (kind < 2.5) {\n"                           // 椭圆：v_shape1.x 边线粗细（0 = 没有）
+            + "    fill = cover(ovalDistance(v_local, halfSize));\n" //
+            + "    if (v_shape1.x > 0.0) inner = cover(ovalDistance(v_local, max(halfSize - v_shape1.x, vec2(0.5, 0.5))));\n" //
+            + "  } else if (kind < 3.5) {\n"                           // 扇形 / 环扇：圆心在这一块的正中；v_shape1 = (外半径, 内半径, 起始角, 终止角)
+            + "    float len = length(v_local);\n" //
+            + "    float d = max(len - v_shape1.x, v_shape1.y - len);\n" //
+            + "    float sweep = min(v_shape1.w - v_shape1.z, 6.2831853);\n" //
+            + "    float da = mod(atan(v_local.y, v_local.x) - v_shape1.z, 6.2831853);\n" // 离起始角多少（0～一圈）
+            + "    float toSide = da <= sweep ? -min(da, sweep - da) : min(da - sweep, 6.2831853 - da);\n" // 在两条半径的里头是负的
+            + "    fill = cover(max(d, toSide * len));\n" //
+            + "  } else {\n"                                           // 菱形：halfSize 是两条对角线的一半；v_shape1.x 边线粗细（0 = 没有）
+            + "    vec2 q = abs(v_local);\n" //
+            + "    float m = halfSize.x * halfSize.y / length(halfSize);\n" // 中心到斜边的距离
+            + "    fill = cover((q.x / halfSize.x + q.y / halfSize.y - 1.0) / length(vec2(1.0 / halfSize.x, 1.0 / halfSize.y)));\n" // 到这个象限那条斜边的距离（里头是负的）
+            + "    if (v_shape1.x > 0.0) {\n"                          // 里面的菱形：各条边往里挪一个线宽（按到中心的距离等比缩）
+            + "      vec2 core = halfSize * max(0.0, 1.0 - v_shape1.x / m);\n" //
+            + "      inner = core.x < 0.5 ? 0.0 : cover((q.x / core.x + q.y / core.y - 1.0) / length(vec2(1.0 / core.x, 1.0 / core.y)));\n" //
+            + "    }\n" //
+            + "  }\n" //
+            + "  if (fill <= 0.0) discard;\n" //
+            + "  vec4 c = mix(v_color, v_fill, inner);\n"            // 边线上是边线的颜色，再往里是填充色
+            + "  gl_FragColor = vec4(c.rgb, c.a * fill);\n" //
+            + "}\n";
+
+    private final Mesh mesh;
+    private final ShaderProgram program;
+    /** 这一批里一块贴图都没有（只有形状）的时候，取样器总得绑一张：一张 1×1 的白的。 */
+    private final Texture white;
+    /** 着色器编不过 / 网格建不出来的时候：贴图交给它，形状不画。 */
+    private final SpriteBatch fallback;
+
+    private final float[] vertices = new float[MAX_VERTICES * VERTEX_SIZE];
+    /** 已经写到哪儿（按顶点里的数计）。 */
+    private int idx;
+    private final Matrix4 projectionMatrix = new Matrix4(), transformMatrix = new Matrix4(), combinedMatrix = new Matrix4();
+    /** 一个屏幕像素在这批坐标里有多大。 */
+    private float pixelX = 1f, pixelY = 1f;
+    private final Color color = new Color(1f, 1f, 1f, 1f);
+    private float colorPacked = Color.WHITE.toFloatBits();
+    private Texture lastTexture = null;
+    private boolean blendingDisabled = false;
+    private boolean drawing = false;
+    private int blendSrcFunc = GL20.GL_SRC_ALPHA, blendDstFunc = GL20.GL_ONE_MINUS_SRC_ALPHA;
+    private int blendSrcFuncAlpha = GL20.GL_SRC_ALPHA, blendDstFuncAlpha = GL20.GL_ONE_MINUS_SRC_ALPHA;
+    private int renderCalls, totalRenderCalls, maxQuadsInBatch;
+    private boolean warnedShader;
+
+    /**
+     * 得在有 GL 的线程上调（要编译着色器、建网格）。没有 GL 的时候（无头自检里）它只攒顶点、不画，
+     * {@link #shapesReady()} 照样是 true——给无头自检核对"每个数落在着色器要的格子里"用（gdx-md 的 {@code GpuShapesSelfCheck}）。
+     */
+    public BsQuadBatch () {
+        if (Gdx.gl20 == null) {
+            program = null;
+            mesh = null;
+            white = null;
+            fallback = null;
+            return;
+        }
+        ShaderProgram compiled;
+        try {
+            compiled = new ShaderProgram(VERTEX, FRAGMENT);
+            if (!compiled.isCompiled()) {
+                log.warn("BsQuadBatch 的着色器编不过，贴图照常画、形状不画：{}", compiled.getLog());
+                compiled.dispose();
+                compiled = null;
+            }
+        } catch (Throwable t) {
+            log.warn("BsQuadBatch 的着色器起不来，贴图照常画、形状不画", t);
+            compiled = null;
+        }
+        Mesh built = null;
+        Texture tex = null;
+        if (compiled != null) {
+            try {
+                built = new Mesh(Gdx.gl30 != null ? Mesh.VertexDataType.VertexBufferObjectWithVAO : Mesh.VertexDataType.VertexBufferObject,
+                        false, MAX_VERTICES, MAX_INDICES, attributes());
+                short[] indices = new short[MAX_INDICES];
+                for (int i = 0, j = 0; i < MAX_INDICES; i += 6, j += 4) {
+                    indices[i] = (short) j;
+                    indices[i + 1] = (short) (j + 1);
+                    indices[i + 2] = (short) (j + 2);
+                    indices[i + 3] = (short) (j + 2);
+                    indices[i + 4] = (short) (j + 3);
+                    indices[i + 5] = (short) j;
+                }
+                built.setIndices(indices);
+                built.getIndexData().bind();                   // 先绑一回，把索引传上去（同 SpriteBatch）
+                built.getIndexData().unbind();
+                Pixmap pix = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
+                pix.drawPixel(0, 0, 0xffffffff);
+                tex = new Texture(pix);
+                pix.dispose();
+            } catch (Throwable t) {
+                log.warn("BsQuadBatch 的网格建不起来，贴图照常画、形状不画", t);
+                if (built != null) built.dispose();
+                built = null;
+                compiled.dispose();
+                compiled = null;
+            }
+        }
+        program = compiled;
+        mesh = built;
+        white = tex;
+        fallback = compiled == null ? new SpriteBatch() : null;
+        projectionMatrix.setToOrtho2D(0, 0, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
+    }
+
+    private static VertexAttribute[] attributes () {
+        return new VertexAttribute[]{
+                new VertexAttribute(Usage.Position, 2, ShaderProgram.POSITION_ATTRIBUTE),
+                new VertexAttribute(Usage.ColorPacked, 4, ShaderProgram.COLOR_ATTRIBUTE),
+                new VertexAttribute(Usage.TextureCoordinates, 2, ShaderProgram.TEXCOORD_ATTRIBUTE + "0"),
+                new VertexAttribute(Usage.Generic, 4, "a_shape0"),
+                new VertexAttribute(Usage.Generic, 4, "a_shape1"),
+                new VertexAttribute(Usage.ColorPacked, 4, "a_fill")};
+    }
+
+    /** 形状画不画得了（着色器编过了、网格建成了）。 */
+    public boolean shapesReady () {
+        return fallback == null;
+    }
+
+    // ===================== 形状 =====================
+
+    /** 圆角矩形，铺满。{@code radius} 超过短边的一半按一半算（等于一半就是胶囊）。 */
+    public void roundRect (float x, float y, float width, float height, float radius, Color fill) {
+        roundRect(x, y, width, height, radius, fill, null, 0f);
+    }
+
+    /**
+     * 圆角矩形：{@code fill} 铺满（null = 不铺）；{@code border} 不是 null、{@code borderWidth} 大于 0 的时候外面再描一圈这么粗的边线。
+     * 坐标是这一批现在的坐标，{@code (x, y)} 是左下角。
+     */
+    public void roundRect (float x, float y, float width, float height, float radius, Color fill, Color border, float borderWidth) {
+        if (fallback != null) return;
+        boolean outlined = border != null && borderWidth > 0f;
+        if (fill == null && !outlined) return;
+        float w = Math.max(1f, width), h = Math.max(1f, height);
+        float r = Math.min(Math.max(0f, radius), Math.min(w, h) / 2f);
+        shape(ROUND_RECT, x, y, w, h, r, outlined ? borderWidth : 0f, 0f, 0f, 0f, fill, border);
+    }
+
+    /** 椭圆（宽高一样就是圆）：{@code fill}、{@code border} 的规矩同 {@link #roundRect}。 */
+    public void oval (float x, float y, float width, float height, Color fill, Color border, float borderWidth) {
+        if (fallback != null) return;
+        boolean outlined = border != null && borderWidth > 0f;
+        if (fill == null && !outlined) return;
+        float w = Math.max(1f, width), h = Math.max(1f, height);
+        float bw = Math.min(outlined ? borderWidth : 0f, Math.min(w, h) / 2f);
+        shape(OVAL, x, y, w, h, 0f, bw, 0f, 0f, 0f, fill, border);
+    }
+
+    /**
+     * 菱形（流程图里"判断"那种框）：四个尖在 {@code (x, y + h / 2)}、{@code (x + w / 2, y + h)}、{@code (x + w, y + h / 2)}、
+     * {@code (x + w / 2, y)}。{@code fill}、{@code border} 的规矩同 {@link #roundRect}：边线压在外沿上、居中，
+     * 所以 {@code (x, y, w, h)} 要连边线一起算（外面那圈的四个尖）。
+     */
+    public void diamond (float x, float y, float width, float height, Color fill, Color border, float borderWidth) {
+        if (fallback != null) return;
+        boolean outlined = border != null && borderWidth > 0f;
+        if (fill == null && !outlined) return;
+        float w = Math.max(1f, width), h = Math.max(1f, height);
+        shape(DIAMOND, x, y, w, h, 0f, outlined ? borderWidth : 0f, 0f, 0f, 0f, fill, border);
+    }
+
+    /**
+     * 扇形（饼图的一块，{@code innerRadius} 给 0）或者环上的一段弧（{@code innerRadius} 大于 0），只铺满。
+     * 这一块是以 {@code (x, y)} 为左下角的正方形（边长 {@code size}），圆心在它的正中；
+     * 两个半径、起始角、终止角都是弧度，逆时针增加，0 在正右。
+     */
+    public void sector (float x, float y, float size, float outerRadius, float innerRadius, float fromAngle, float toAngle, Color fill) {
+        if (fallback != null || fill == null) return;
+        // 四个参数挨着放进第二组：外半径、内半径、起始角、终止角（着色器就是这么读的）。
+        // 12-11 头一回这儿多塞了一个 0，外半径成了 0——饼图整个没了、加载器和环形进度条的弧也没了
+        shape(SECTOR, x, y, size, size, 0f, Math.max(0f, outerRadius), Math.max(0f, innerRadius), fromAngle, toAngle, fill, null);
+    }
+
+    /**
+     * 环上顺时针扫过去的一段弧（加载器、环形进度条用的）。圆心在以 {@code (x, y)} 为左下角、边长 {@code size} 的正方形的正中，
+     * {@code size} 得装得下整圈；{@code radius} 是弧的中线离圆心多远，{@code thickness} 是粗细；
+     * {@code startDeg} 是起始角（90 = 顶部），{@code sweepDeg} 是扫过多少度（正值顺时针，同 {@code BsShapeDraw.drawRingArc} 的规矩）。
+     */
+    public void ringArc (float x, float y, float size, float radius, float thickness, float startDeg, float sweepDeg, Color fill) {
+        if (fallback != null || fill == null || sweepDeg <= 0f || thickness <= 0f) return;
+        // 顺时针扫 sweep：换成逆时针的说法是从 (起始 − sweep) 到 起始
+        float from = (float) Math.toRadians(startDeg - Math.min(sweepDeg, 360f));
+        float to = (float) Math.toRadians(startDeg);
+        shape(SECTOR, x, y, size, size, 0f, Math.max(0f, radius + thickness / 2f), Math.max(0f, radius - thickness / 2f), from, to, fill, null);
+    }
+
+    /**
+     * 往顶点里写一块形状的四个顶点。{@code r} 放在第一组的末尾；{@code p4}～{@code p7} 是第二组的四个数
+     * （圆角矩形、椭圆、菱形只用 {@code p4} = 边线粗细；扇形 / 环扇四个都用：外半径、内半径、起始角、终止角）。
+     */
+    private void shape (int kind, float x, float y, float w, float h, float r, float p4, float p5, float p6, float p7,
+                        Color fill, Color border) {
+        checkDrawing();
+        if (idx + 4 * VERTEX_SIZE > vertices.length) flush();
+        // 这一块比形状四面各多留一圈：边上那一像素有一半落在形状外头，不给它留地方就画不着
+        float pad = Math.max(1f, 2f * Math.max(pixelX, pixelY));
+        float hw = w / 2f, hh = h / 2f;
+        float edge = (border != null ? border : fill).toFloatBits();
+        float inside = fill != null ? fill.toFloatBits() : 0f;
+        int i = idx;
+        i = corner(i, x - pad, y - pad, -hw - pad, -hh - pad, kind, hw, hh, r, p4, p5, p6, p7, edge, inside);
+        i = corner(i, x + w + pad, y - pad, hw + pad, -hh - pad, kind, hw, hh, r, p4, p5, p6, p7, edge, inside);
+        i = corner(i, x + w + pad, y + h + pad, hw + pad, hh + pad, kind, hw, hh, r, p4, p5, p6, p7, edge, inside);
+        corner(i, x - pad, y + h + pad, -hw - pad, hh + pad, kind, hw, hh, r, p4, p5, p6, p7, edge, inside);
+        idx = i + VERTEX_SIZE;
+    }
+
+    private int corner (int i, float px, float py, float lx, float ly, int kind, float hw, float hh, float r,
+                        float p4, float p5, float p6, float p7, float edge, float inside) {
+        float[] v = vertices;
+        v[i] = px;
+        v[i + 1] = py;
+        v[i + 2] = edge;
+        v[i + 3] = lx;
+        v[i + 4] = ly;
+        v[i + 5] = kind;
+        v[i + 6] = hw;
+        v[i + 7] = hh;
+        v[i + 8] = r;
+        v[i + 9] = p4;
+        v[i + 10] = p5;
+        v[i + 11] = p6;
+        v[i + 12] = p7;
+        v[i + 13] = inside;
+        return i + VERTEX_SIZE;
+    }
+
+    // ===================== 贴图（同 SpriteBatch） =====================
+
+    private void checkDrawing () {
+        if (!drawing) throw new IllegalStateException("BsQuadBatch.begin must be called before draw.");
+    }
+
+    private void switchTexture (Texture texture) {
+        flush();
+        lastTexture = texture;
+    }
+
+    private void beforeSprite (Texture texture) {
+        if (texture != lastTexture) switchTexture(texture);
+        else if (idx + 4 * VERTEX_SIZE > vertices.length) flush();      // 攒到头了（原样的顶点一次只进一个，可能停在半块上）
+    }
+
+    private int vertex (int i, float x, float y, float u, float v) {
+        float[] vertices = this.vertices;
+        vertices[i] = x;
+        vertices[i + 1] = y;
+        vertices[i + 2] = colorPacked;
+        vertices[i + 3] = u;
+        vertices[i + 4] = v;
+        vertices[i + 5] = SPRITE;                 // 形状种类：贴图。别的形状参数着色器不看，留着上一轮的数不要紧
+        return i + VERTEX_SIZE;
+    }
+
+    /** 四个角（左下、右上、右下……按给下来的次序）：两块三角形 (0, 1, 2)、(2, 3, 0)。 */
+    private void quad (Texture texture, float x1, float y1, float u1, float v1, float x2, float y2, float u2, float v2,
+                       float x3, float y3, float u3, float v3, float x4, float y4, float u4, float v4) {
+        beforeSprite(texture);
+        int i = idx;
+        i = vertex(i, x1, y1, u1, v1);
+        i = vertex(i, x2, y2, u2, v2);
+        i = vertex(i, x3, y3, u3, v3);
+        vertex(i, x4, y4, u4, v4);
+        idx = i + VERTEX_SIZE;
+    }
+
+    @Override
+    public void draw (Texture texture, float x, float y, float originX, float originY, float width, float height, float scaleX,
+                      float scaleY, float rotation, int srcX, int srcY, int srcWidth, int srcHeight, boolean flipX, boolean flipY) {
+        if (fallback != null) {
+            fallback.draw(texture, x, y, originX, originY, width, height, scaleX, scaleY, rotation, srcX, srcY, srcWidth, srcHeight, flipX, flipY);
+            return;
+        }
+        checkDrawing();
+        float worldOriginX = x + originX, worldOriginY = y + originY;
+        float fx = -originX, fy = -originY, fx2 = width - originX, fy2 = height - originY;
+        if (scaleX != 1 || scaleY != 1) {
+            fx *= scaleX;
+            fy *= scaleY;
+            fx2 *= scaleX;
+            fy2 *= scaleY;
+        }
+        float x1, y1, x2, y2, x3, y3, x4, y4;
+        if (rotation != 0) {
+            float cos = MathUtils.cosDeg(rotation), sin = MathUtils.sinDeg(rotation);
+            x1 = cos * fx - sin * fy;
+            y1 = sin * fx + cos * fy;
+            x2 = cos * fx - sin * fy2;
+            y2 = sin * fx + cos * fy2;
+            x3 = cos * fx2 - sin * fy2;
+            y3 = sin * fx2 + cos * fy2;
+            x4 = x1 + (x3 - x2);
+            y4 = y3 - (y2 - y1);
+        } else {
+            x1 = fx;
+            y1 = fy;
+            x2 = fx;
+            y2 = fy2;
+            x3 = fx2;
+            y3 = fy2;
+            x4 = fx2;
+            y4 = fy;
+        }
+        float u = srcX / texture.getWidth(), v = (srcY + srcHeight) / (float) texture.getHeight();
+        float u2 = (srcX + srcWidth) / (float) texture.getWidth(), v2 = srcY / (float) texture.getHeight();
+        if (flipX) {
+            float tmp = u;
+            u = u2;
+            u2 = tmp;
+        }
+        if (flipY) {
+            float tmp = v;
+            v = v2;
+            v2 = tmp;
+        }
+        quad(texture, x1 + worldOriginX, y1 + worldOriginY, u, v, x2 + worldOriginX, y2 + worldOriginY, u, v2,
+                x3 + worldOriginX, y3 + worldOriginY, u2, v2, x4 + worldOriginX, y4 + worldOriginY, u2, v);
+    }
+
+    @Override
+    public void draw (Texture texture, float x, float y, float width, float height, int srcX, int srcY, int srcWidth, int srcHeight,
+                      boolean flipX, boolean flipY) {
+        if (fallback != null) {
+            fallback.draw(texture, x, y, width, height, srcX, srcY, srcWidth, srcHeight, flipX, flipY);
+            return;
+        }
+        checkDrawing();
+        float u = srcX / texture.getWidth(), v = (srcY + srcHeight) / (float) texture.getHeight();
+        float u2 = (srcX + srcWidth) / (float) texture.getWidth(), v2 = srcY / (float) texture.getHeight();
+        if (flipX) {
+            float tmp = u;
+            u = u2;
+            u2 = tmp;
+        }
+        if (flipY) {
+            float tmp = v;
+            v = v2;
+            v2 = tmp;
+        }
+        float fx2 = x + width, fy2 = y + height;
+        quad(texture, x, y, u, v, x, fy2, u, v2, fx2, fy2, u2, v2, fx2, y, u2, v);
+    }
+
+    @Override
+    public void draw (Texture texture, float x, float y, int srcX, int srcY, int srcWidth, int srcHeight) {
+        draw(texture, x, y, srcWidth, srcHeight, srcX, srcY, srcWidth, srcHeight, false, false);
+    }
+
+    @Override
+    public void draw (Texture texture, float x, float y, float width, float height, float u, float v, float u2, float v2) {
+        if (fallback != null) {
+            fallback.draw(texture, x, y, width, height, u, v, u2, v2);
+            return;
+        }
+        checkDrawing();
+        float fx2 = x + width, fy2 = y + height;
+        quad(texture, x, y, u, v, x, fy2, u, v2, fx2, fy2, u2, v2, fx2, y, u2, v);
+    }
+
+    @Override
+    public void draw (Texture texture, float x, float y) {
+        draw(texture, x, y, texture.getWidth(), texture.getHeight());
+    }
+
+    @Override
+    public void draw (Texture texture, float x, float y, float width, float height) {
+        draw(texture, x, y, width, height, 0f, 1f, 1f, 0f);
+    }
+
+    /** 顶点是一组一组的 x、y、颜色、u、v（同 Sprite、TextureRegion 那一套）。 */
+    @Override
+    public void draw (Texture texture, float[] spriteVertices, int offset, int count) {
+        if (fallback != null) {
+            fallback.draw(texture, spriteVertices, offset, count);
+            return;
+        }
+        checkDrawing();
+        if (texture != lastTexture) switchTexture(texture);
+        int end = offset + count - 4;
+        for (int at = offset; at <= end; at += 5) {
+            if (idx == vertices.length) flush();
+            int i = idx;
+            float[] vertices = this.vertices;
+            vertices[i] = spriteVertices[at];
+            vertices[i + 1] = spriteVertices[at + 1];
+            vertices[i + 2] = spriteVertices[at + 2];
+            vertices[i + 3] = spriteVertices[at + 3];
+            vertices[i + 4] = spriteVertices[at + 4];
+            vertices[i + 5] = SPRITE;
+            idx = i + VERTEX_SIZE;
+        }
+    }
+
+    @Override
+    public void draw (TextureRegion region, float x, float y) {
+        draw(region, x, y, region.getRegionWidth(), region.getRegionHeight());
+    }
+
+    @Override
+    public void draw (TextureRegion region, float x, float y, float width, float height) {
+        if (fallback != null) {
+            fallback.draw(region, x, y, width, height);
+            return;
+        }
+        checkDrawing();
+        float fx2 = x + width, fy2 = y + height;
+        float u = region.getU(), v = region.getV2(), u2 = region.getU2(), v2 = region.getV();
+        quad(region.getTexture(), x, y, u, v, x, fy2, u, v2, fx2, fy2, u2, v2, fx2, y, u2, v);
+    }
+
+    @Override
+    public void draw (TextureRegion region, float x, float y, float originX, float originY, float width, float height,
+                      float scaleX, float scaleY, float rotation) {
+        if (fallback != null) {
+            fallback.draw(region, x, y, originX, originY, width, height, scaleX, scaleY, rotation);
+            return;
+        }
+        checkDrawing();
+        float worldOriginX = x + originX, worldOriginY = y + originY;
+        float fx = -originX, fy = -originY, fx2 = width - originX, fy2 = height - originY;
+        if (scaleX != 1 || scaleY != 1) {
+            fx *= scaleX;
+            fy *= scaleY;
+            fx2 *= scaleX;
+            fy2 *= scaleY;
+        }
+        float x1, y1, x2, y2, x3, y3, x4, y4;
+        if (rotation != 0) {
+            float cos = MathUtils.cosDeg(rotation), sin = MathUtils.sinDeg(rotation);
+            x1 = cos * fx - sin * fy;
+            y1 = sin * fx + cos * fy;
+            x2 = cos * fx - sin * fy2;
+            y2 = sin * fx + cos * fy2;
+            x3 = cos * fx2 - sin * fy2;
+            y3 = sin * fx2 + cos * fy2;
+            x4 = x1 + (x3 - x2);
+            y4 = y3 - (y2 - y1);
+        } else {
+            x1 = fx;
+            y1 = fy;
+            x2 = fx;
+            y2 = fy2;
+            x3 = fx2;
+            y3 = fy2;
+            x4 = fx2;
+            y4 = fy;
+        }
+        float u = region.getU(), v = region.getV2(), u2 = region.getU2(), v2 = region.getV();
+        quad(region.getTexture(), x1 + worldOriginX, y1 + worldOriginY, u, v, x2 + worldOriginX, y2 + worldOriginY, u, v2,
+                x3 + worldOriginX, y3 + worldOriginY, u2, v2, x4 + worldOriginX, y4 + worldOriginY, u2, v);
+    }
+
+    @Override
+    public void draw (TextureRegion region, float x, float y, float originX, float originY, float width, float height,
+                      float scaleX, float scaleY, float rotation, boolean clockwise) {
+        if (fallback != null) {
+            fallback.draw(region, x, y, originX, originY, width, height, scaleX, scaleY, rotation, clockwise);
+            return;
+        }
+        checkDrawing();
+        float worldOriginX = x + originX, worldOriginY = y + originY;
+        float fx = -originX, fy = -originY, fx2 = width - originX, fy2 = height - originY;
+        if (scaleX != 1 || scaleY != 1) {
+            fx *= scaleX;
+            fy *= scaleY;
+            fx2 *= scaleX;
+            fy2 *= scaleY;
+        }
+        float p1x = fx, p1y = fy, p2x = fx, p2y = fy2, p3x = fx2, p3y = fy2, p4x = fx2, p4y = fy;
+        float x1, y1, x2, y2, x3, y3, x4, y4;
+        if (rotation != 0) {
+            float cos = MathUtils.cosDeg(rotation), sin = MathUtils.sinDeg(rotation);
+            x1 = cos * p1x - sin * p1y;
+            y1 = sin * p1x + cos * p1y;
+            x2 = cos * p2x - sin * p2y;
+            y2 = sin * p2x + cos * p2y;
+            x3 = cos * p3x - sin * p3y;
+            y3 = sin * p3x + cos * p3y;
+            x4 = x1 + (x3 - x2);
+            y4 = y3 - (y2 - y1);
+        } else {
+            x1 = p1x;
+            y1 = p1y;
+            x2 = p2x;
+            y2 = p2y;
+            x3 = p3x;
+            y3 = p3y;
+            x4 = p4x;
+            y4 = p4y;
+        }
+        float u1, v1, u2, v2, u3, v3, u4, v4;
+        if (clockwise) {
+            u1 = region.getU2();
+            v1 = region.getV2();
+            u2 = region.getU();
+            v2 = region.getV2();
+            u3 = region.getU();
+            v3 = region.getV();
+            u4 = region.getU2();
+            v4 = region.getV();
+        } else {
+            u1 = region.getU();
+            v1 = region.getV();
+            u2 = region.getU2();
+            v2 = region.getV();
+            u3 = region.getU2();
+            v3 = region.getV2();
+            u4 = region.getU();
+            v4 = region.getV2();
+        }
+        quad(region.getTexture(), x1 + worldOriginX, y1 + worldOriginY, u1, v1, x2 + worldOriginX, y2 + worldOriginY, u2, v2,
+                x3 + worldOriginX, y3 + worldOriginY, u3, v3, x4 + worldOriginX, y4 + worldOriginY, u4, v4);
+    }
+
+    @Override
+    public void draw (TextureRegion region, float width, float height, Affine2 transform) {
+        if (fallback != null) {
+            fallback.draw(region, width, height, transform);
+            return;
+        }
+        checkDrawing();
+        float x1 = transform.m02, y1 = transform.m12;
+        float x2 = transform.m01 * height + transform.m02, y2 = transform.m11 * height + transform.m12;
+        float x3 = transform.m00 * width + transform.m01 * height + transform.m02;
+        float y3 = transform.m10 * width + transform.m11 * height + transform.m12;
+        float x4 = transform.m00 * width + transform.m02, y4 = transform.m10 * width + transform.m12;
+        float u = region.getU(), v = region.getV2(), u2 = region.getU2(), v2 = region.getV();
+        quad(region.getTexture(), x1, y1, u, v, x2, y2, u, v2, x3, y3, u2, v2, x4, y4, u2, v);
+    }
+
+    // ===================== 一批的起落 =====================
+
+    @Override
+    public void begin () {
+        if (fallback != null) {
+            fallback.begin();
+            return;
+        }
+        if (drawing) throw new IllegalStateException("BsQuadBatch.end must be called before begin.");
+        renderCalls = 0;
+        if (Gdx.gl != null) Gdx.gl.glDepthMask(false);
+        setupMatrices();
+        drawing = true;
+    }
+
+    @Override
+    public void end () {
+        if (fallback != null) {
+            fallback.end();
+            return;
+        }
+        if (!drawing) throw new IllegalStateException("BsQuadBatch.begin must be called before end.");
+        if (idx > 0) flush();
+        lastTexture = null;
+        drawing = false;
+        if (Gdx.gl != null) {
+            Gdx.gl.glDepthMask(true);
+            if (isBlendingEnabled()) Gdx.gl.glDisable(GL20.GL_BLEND);
+        }
+    }
+
+    /** 把攒着的画出去：一回绘制，贴图和形状都在里头。 */
+    @Override
+    public void flush () {
+        if (fallback != null) {
+            fallback.flush();
+            return;
+        }
+        if (idx == 0) return;
+        if (program == null) {                                     // 没有 GL（无头自检）：攒着的顶点核过以后就这么扔了
+            idx = 0;
+            return;
+        }
+        renderCalls++;
+        totalRenderCalls++;
+        int quads = idx / (4 * VERTEX_SIZE);
+        if (quads > maxQuadsInBatch) maxQuadsInBatch = quads;
+        (lastTexture != null ? lastTexture : white).bind();
+        mesh.setVertices(vertices, 0, idx);
+        if (blendingDisabled) {
+            Gdx.gl.glDisable(GL20.GL_BLEND);
+        } else {
+            Gdx.gl.glEnable(GL20.GL_BLEND);
+            Gdx.gl.glBlendFuncSeparate(blendSrcFunc, blendDstFunc, blendSrcFuncAlpha, blendDstFuncAlpha);
+        }
+        program.bind();
+        program.setUniformMatrix("u_projTrans", combinedMatrix);
+        program.setUniformf("u_pixel", pixelX, pixelY);
+        program.setUniformi("u_texture", 0);
+        mesh.render(program, GL20.GL_TRIANGLES, 0, quads * 6);
+        idx = 0;
+    }
+
+    @Override
+    public void setProjectionMatrix (Matrix4 projection) {
+        if (fallback != null) {
+            fallback.setProjectionMatrix(projection);
+            return;
+        }
+        if (drawing) flush();
+        projectionMatrix.set(projection);
+        if (drawing) setupMatrices();
+    }
+
+    @Override
+    public void setTransformMatrix (Matrix4 transform) {
+        if (fallback != null) {
+            fallback.setTransformMatrix(transform);
+            return;
+        }
+        if (drawing) flush();
+        transformMatrix.set(transform);
+        if (drawing) setupMatrices();
+    }
+
+    /** 合起来两套矩阵，顺便算出"一个屏幕像素在这批坐标里有多大"（祖先的缩放、帧缓冲比窗口大都在里头）。 */
+    private void setupMatrices () {
+        combinedMatrix.set(projectionMatrix).mul(transformMatrix);
+        boolean screen = Gdx.graphics != null && Gdx.graphics.getWidth() > 0;
+        float ratio = screen ? (float) Gdx.graphics.getBackBufferWidth() / Gdx.graphics.getWidth() : 1f;
+        float[] c = combinedMatrix.val, p = projectionMatrix.val;
+        float sx = Math.abs(p[Matrix4.M00]) < 1e-6f ? 1f : (float) Math.hypot(c[Matrix4.M00], c[Matrix4.M10]) / Math.abs(p[Matrix4.M00]) * ratio;
+        float sy = Math.abs(p[Matrix4.M11]) < 1e-6f ? 1f : (float) Math.hypot(c[Matrix4.M01], c[Matrix4.M11]) / Math.abs(p[Matrix4.M11]) * ratio;
+        pixelX = 1f / Math.max(sx, 1e-4f);
+        pixelY = 1f / Math.max(sy, 1e-4f);
+    }
+
+    @Override
+    public Matrix4 getProjectionMatrix () {
+        return fallback != null ? fallback.getProjectionMatrix() : projectionMatrix;
+    }
+
+    @Override
+    public Matrix4 getTransformMatrix () {
+        return fallback != null ? fallback.getTransformMatrix() : transformMatrix;
+    }
+
+    // ===================== 颜色、混合、着色器 =====================
+
+    @Override
+    public void setColor (Color tint) {
+        if (fallback != null) {
+            fallback.setColor(tint);
+            return;
+        }
+        color.set(tint);
+        colorPacked = tint.toFloatBits();
+    }
+
+    @Override
+    public void setColor (float r, float g, float b, float a) {
+        if (fallback != null) {
+            fallback.setColor(r, g, b, a);
+            return;
+        }
+        color.set(r, g, b, a);
+        colorPacked = color.toFloatBits();
+    }
+
+    @Override
+    public Color getColor () {
+        return fallback != null ? fallback.getColor() : color;
+    }
+
+    @Override
+    public void setPackedColor (float packedColor) {
+        if (fallback != null) {
+            fallback.setPackedColor(packedColor);
+            return;
+        }
+        Color.abgr8888ToColor(color, packedColor);
+        colorPacked = packedColor;
+    }
+
+    @Override
+    public float getPackedColor () {
+        return fallback != null ? fallback.getPackedColor() : colorPacked;
+    }
+
+    @Override
+    public void disableBlending () {
+        if (fallback != null) {
+            fallback.disableBlending();
+            return;
+        }
+        if (blendingDisabled) return;
+        flush();
+        blendingDisabled = true;
+    }
+
+    @Override
+    public void enableBlending () {
+        if (fallback != null) {
+            fallback.enableBlending();
+            return;
+        }
+        enableBlending(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA, GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+    }
+
+    /** 指定混合的函数并开混合（Batch 接口里没有它，留着给用惯了老版本 SpriteBatch 的人）。 */
+    public void enableBlending (int srcFunc, int dstFunc, int srcFuncAlpha, int dstFuncAlpha) {
+        if (fallback != null) {
+            fallback.setBlendFunctionSeparate(srcFunc, dstFunc, srcFuncAlpha, dstFuncAlpha);
+            fallback.enableBlending();
+            return;
+        }
+        if (!blendingDisabled && blendSrcFunc == srcFunc && blendDstFunc == dstFunc && blendSrcFuncAlpha == srcFuncAlpha
+                && blendDstFuncAlpha == dstFuncAlpha) return;
+        flush();
+        blendingDisabled = false;
+        blendSrcFunc = srcFunc;
+        blendDstFunc = dstFunc;
+        blendSrcFuncAlpha = srcFuncAlpha;
+        blendDstFuncAlpha = dstFuncAlpha;
+    }
+
+    @Override
+    public void setBlendFunction (int srcFunc, int dstFunc) {
+        if (fallback != null) {
+            fallback.setBlendFunction(srcFunc, dstFunc);
+            return;
+        }
+        setBlendFunctionSeparate(srcFunc, dstFunc, srcFunc, dstFunc);
+    }
+
+    @Override
+    public void setBlendFunctionSeparate (int srcFuncColor, int dstFuncColor, int srcFuncAlpha, int dstFuncAlpha) {
+        if (fallback != null) {
+            fallback.setBlendFunctionSeparate(srcFuncColor, dstFuncColor, srcFuncAlpha, dstFuncAlpha);
+            return;
+        }
+        if (blendSrcFunc == srcFuncColor && blendDstFunc == dstFuncColor && blendSrcFuncAlpha == srcFuncAlpha
+                && blendDstFuncAlpha == dstFuncAlpha) return;
+        flush();
+        blendSrcFunc = srcFuncColor;
+        blendDstFunc = dstFuncColor;
+        blendSrcFuncAlpha = srcFuncAlpha;
+        blendDstFuncAlpha = dstFuncAlpha;
+    }
+
+    @Override
+    public int getBlendSrcFunc () {
+        return fallback != null ? fallback.getBlendSrcFunc() : blendSrcFunc;
+    }
+
+    @Override
+    public int getBlendDstFunc () {
+        return fallback != null ? fallback.getBlendDstFunc() : blendDstFunc;
+    }
+
+    @Override
+    public int getBlendSrcFuncAlpha () {
+        return fallback != null ? fallback.getBlendSrcFuncAlpha() : blendSrcFuncAlpha;
+    }
+
+    @Override
+    public int getBlendDstFuncAlpha () {
+        return fallback != null ? fallback.getBlendDstFuncAlpha() : blendDstFuncAlpha;
+    }
+
+    /**
+     * 不支持换着色器：一批里混着形状，换了顶点格式就对不上。记一条警告，照自己的着色器画。
+     * （{@code null} 或者它自己的那一个：本来就是，不用管。）
+     */
+    @Override
+    public void setShader (ShaderProgram shader) {
+        if (fallback != null) {
+            fallback.setShader(shader);
+            return;
+        }
+        if (shader == null || shader == program) return;
+        flush();
+        if (warnedShader) return;
+        warnedShader = true;
+        log.warn("BsQuadBatch 不支持换着色器（一批里混着形状）：调了 setShader 也没用，照它自己的画");
+    }
+
+    @Override
+    public ShaderProgram getShader () {
+        return fallback != null ? fallback.getShader() : program;
+    }
+
+    @Override
+    public boolean isBlendingEnabled () {
+        return fallback != null ? fallback.isBlendingEnabled() : !blendingDisabled;
+    }
+
+    @Override
+    public boolean isDrawing () {
+        return fallback != null ? fallback.isDrawing() : drawing;
+    }
+
+    @Override
+    public void dispose () {
+        if (mesh != null) mesh.dispose();
+        if (program != null) program.dispose();
+        if (white != null) white.dispose();
+        if (fallback != null) fallback.dispose();
+    }
+
+    /** 上一次 begin 以来画了几回。 */
+    public int renderCalls () {
+        return renderCalls;
+    }
+
+    /** 一回里最多画过多少块（贴图和形状都算）。 */
+    public int maxQuadsInBatch () {
+        return maxQuadsInBatch;
+    }
+}

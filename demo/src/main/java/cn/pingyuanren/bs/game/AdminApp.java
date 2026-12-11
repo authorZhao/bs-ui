@@ -18,6 +18,7 @@ import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import cn.pingyuanren.bs.ui.BsQuadBatch;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
@@ -118,7 +119,7 @@ public class AdminApp extends Game {
         fonts.putAll(fontCache);
 
 
-        overlayStage = new Stage(new ScreenViewport());
+        overlayStage = new Stage(new ScreenViewport(), new BsQuadBatch());
         buildLoadingOverlay();
 
         // 进入登录页（与 BsSkinApp 的唯一差别）

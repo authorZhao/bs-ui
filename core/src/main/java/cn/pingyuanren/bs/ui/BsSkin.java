@@ -245,7 +245,8 @@ public class BsSkin extends Skin {
             if (cachedFont == null) {
                 long startTime = System.currentTimeMillis();
                 generator = new FreeTypeFontGenerator(skinFile.parent().child(path));
-                BitmapFont font = generator.generateFont(parameter);
+                // 增量的话生成完 generator 不能放（往后遇到没烘焙的字还要用它）：交给 BsFonts，字体放掉的时候才放（2026-12-11）
+                BitmapFont font = parameter.incremental ? BsFonts.incremental(generator, parameter) : generator.generateFont(parameter);
                 CACHE_FONT.put(fontKey, font);
                 cachedFont = font;
                 skin.add(jsonData.name, cachedFont);

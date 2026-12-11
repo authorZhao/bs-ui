@@ -149,7 +149,21 @@ public class BsCircularProgress extends Actor {
         float thickness = Math.max(4f, size * 0.1f);
         float r = size / 2f - thickness / 2f - 1f;
 
-        // shape 阶段：三角形带画连续圆环弧（平滑无发虚），算法见 BsShapeDraw.drawRingArc
+        if (batch instanceof BsQuadBatch quads && quads.shapesReady()) {
+            // GPU 的距离场画（2026-12-11）：弧是真弧、边是平滑的；不用切到 ShapeRenderer，也不打断这一批贴图
+            float x = getX() + cx - size / 2f, y = getY() + cy - size / 2f;
+            tmpTrack.set(trackColor);
+            tmpTrack.a *= alpha;
+            quads.ringArc(x, y, size, r, thickness, 90f, 360f, tmpTrack);
+            tmpProg.set(progColor);
+            tmpProg.a *= alpha;
+            if (indeterminate) {
+                quads.ringArc(x, y, size, r, thickness, 90f - indetAngle, INDET_SWEEP_DEG, tmpProg);
+            } else if (percent > 0.001f) {
+                quads.ringArc(x, y, size, r, thickness, 90f, 360f * percent, tmpProg);
+            }
+        } else {
+        // 老画法：三角形带画连续圆环弧（算法见 BsShapeDraw.drawRingArc），边缘是折线
         batch.end();
         try {
             ShapeRenderer s = sr();
@@ -176,6 +190,7 @@ public class BsCircularProgress extends Actor {
             }
         } finally {
             batch.begin();
+        }
         }
 
         if (showLabel && !indeterminate) {

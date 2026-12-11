@@ -16,6 +16,7 @@ import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import cn.pingyuanren.bs.ui.BsQuadBatch;
 import com.badlogic.gdx.scenes.scene2d.ui.Container;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
@@ -109,7 +110,7 @@ public class BsControlsSkinScreen extends ScreenAdapter {
     public BsControlsSkinScreen(BsSkinApp app) {
         this.app = app;
         this.skin = app.getSkin();
-        this.stage = new Stage(new StretchViewport(WIN_W, WIN_H));
+        this.stage = new Stage(new StretchViewport(WIN_W, WIN_H), new BsQuadBatch());
 
         buildLayout();
         switchModule(0);
@@ -127,7 +128,7 @@ public class BsControlsSkinScreen extends ScreenAdapter {
         this.skin = skin;
         // 创建一个独立未渲染的 Stage 占位（admin 模块不 render 它），避免 attach(null) NPE。
         // admin shell 构造后会调用 setStage 注入真实 stage。
-        this.stage = new Stage(new com.badlogic.gdx.utils.viewport.ScreenViewport());
+        this.stage = new Stage(new com.badlogic.gdx.utils.viewport.ScreenViewport(), new cn.pingyuanren.bs.ui.BsQuadBatch());
         this.statusLine = new Label("(就绪)", skin);
         this.statusLine.setColor(BsTheme.ts());
     }

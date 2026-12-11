@@ -714,7 +714,8 @@ public final class BsSkinFactory {
         tex.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
         pix.dispose();
         NinePatch np = new NinePatch(new TextureRegion(tex), corner, corner, corner, corner);
-        return new NinePatchDrawable(np);
+        // 2026-12-11：返回 BsRoundDrawable——还是个九宫格（导出、派生都不受影响），可是碰到 BsQuadBatch 的时候用 GPU 的距离场现画，圆角是平滑的
+        return new BsRoundDrawable(np, fillColor, borderPx > 0 && fillHex != borderHex ? borderColor : null, corner, borderPx);
     }
 
     /** 透明底 + 主色描边的圆角（Bootstrap outline-up 用）：内部用 alpha=0 挖空，透出父级背景。 */
@@ -732,7 +733,7 @@ public final class BsSkinFactory {
         adopt(tex);
         tex.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
         pix.dispose();
-        return new NinePatchDrawable(new NinePatch(new TextureRegion(tex), corner, corner, corner, corner));
+        return new BsRoundDrawable(new NinePatch(new TextureRegion(tex), corner, corner, corner, corner), null, borderColor, corner, borderPx);
     }
 
     /** 包级可见：供 BsSkinExporter 复用同一套 Color→hex 编码。 */

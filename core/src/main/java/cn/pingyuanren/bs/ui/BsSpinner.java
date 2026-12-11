@@ -54,6 +54,8 @@ public class BsSpinner extends Actor {
     /** 共享 ShapeRenderer（static 单例，所有 spinner 共用，避免每实例 new 泄漏 native 资源）。
      *  libgdx UI 都在 render 线程，单例无并发问题。 */
     private static ShapeRenderer sharedSR;
+    /** 走 BsQuadBatch 画的时候临时放颜色的（顶点里马上取走，不留着）。 */
+    private final Color ink = new Color();
 
     private final Style style;
     /** draw 复用：避免每帧 new Color（alpha 合成用）。 */
@@ -104,7 +106,24 @@ public class BsSpinner extends Actor {
         Color c = getColor();
         float alpha = c.a * parentAlpha;
 
-        // 切到 ShapeRenderer 渲染（和 BsRingProgress/BsRating 同模式）
+        if (batch instanceof BsQuadBatch quads && quads.shapesReady()) {
+            // GPU 的距离场画（2026-12-11）：弧是真弧、圆是真圆，边是平滑的；不用切到 ShapeRenderer，也不打断这一批贴图
+            float r = size / 2f;
+            ink.set(getColor());
+            ink.a = alpha;
+            if (style == Style.BORDER) {
+                float thickness = Math.max(3f, size / 8f);
+                quads.ringArc(getX() + cx - r, getY() + cy - r, size, r - thickness / 2f, thickness, 90f + angle, BORDER_SWEEP_DEG, ink);
+            } else {
+                float t = scaleTime / GROW_PERIOD;
+                float scale = 0.5f + 0.5f * (float) Math.sin(t * (float) Math.PI * 2 - (float) Math.PI / 2);
+                scale = Math.max(0.1f, scale);
+                float radius = (size / 2f) * scale;
+                quads.oval(getX() + cx - radius, getY() + cy - radius, 2 * radius, 2 * radius, ink, null, 0f);
+            }
+            return;
+        }
+        // 老画法：切到 ShapeRenderer 渲染（和 BsRingProgress/BsRating 同模式），边缘是折线
         batch.end();
         try {
             ShapeRenderer s = sr();

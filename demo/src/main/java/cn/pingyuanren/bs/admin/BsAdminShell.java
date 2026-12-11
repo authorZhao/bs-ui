@@ -16,6 +16,7 @@ import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import cn.pingyuanren.bs.ui.BsQuadBatch;
 import com.badlogic.gdx.scenes.scene2d.ui.Container;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
@@ -93,7 +94,7 @@ public class BsAdminShell extends ScreenAdapter {
     public BsAdminShell(AdminApp app) {
         this.app = app;
         this.skin = app.getSkin();
-        this.stage = new Stage(new ScreenViewport());
+        this.stage = new Stage(new ScreenViewport(), new BsQuadBatch());
 
         // 内容宿主：top/left，模块返回的 actor 会被塞进来再包进 scroll
         contentHost = new Table();

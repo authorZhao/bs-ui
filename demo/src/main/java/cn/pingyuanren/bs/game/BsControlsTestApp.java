@@ -155,11 +155,11 @@ public class BsControlsTestApp extends Game {
     public void create() {
         BsI18n.addBundle("cn/pingyuanren/bs/demo/i18n/");
         BsI18n.init();
-        log.info("BsControlsTest init: 同步加载全部 5 档字号字体");
+        log.info("BsControlsTest init: 五档增量字体（启动只烘焙缺省字符集，别的字头一回画到才生成）");
         long t0 = System.currentTimeMillis();
         chars = loadChars();
 
-        // ① 同步生成 default (18px) + sm/md/lg/xl 四档（测试 App 不在乎启动耗时）
+        // ① default (18px) + sm/md/lg/xl 四档，都是增量的（见 generateFont）
         BitmapFont defaultFont = generateFont(chars, 18);
         fonts.put("default", defaultFont);
         java.util.Map<String, BitmapFont> sizeFonts = new java.util.LinkedHashMap<>();
@@ -187,7 +187,7 @@ public class BsControlsTestApp extends Game {
         BsUI.registerTheme(adminTheme.name(), adminTheme, adminSkin);
 
         // ④ 旋转器 overlay stage（独立）
-        overlayStage = new Stage(new ScreenViewport());
+        overlayStage = new Stage(new ScreenViewport(), new BsQuadBatch());
         buildLoadingOverlay();
 
         // ⑤ 立即进入测试台
@@ -206,19 +206,12 @@ public class BsControlsTestApp extends Game {
         return Gdx.files.internal(CHARS).readString(StandardCharsets.UTF_8.name());
     }
 
+    /**
+     * 增量字体（2026-12-11，用户的建议："改为增量"）：启动只烘焙缺省字符集，汉字这些头一回画到才生成——
+     * 以前是把整份汉字表按五档字号各烘焙一遍。{@code chars} 不再拿去预烘焙，留着是给导出皮肤用的（{@link #charsPath()}）。
+     */
     private BitmapFont generateFont(String chars, int size) {
-        FreeTypeFontGenerator gen = new FreeTypeFontGenerator(Gdx.files.internal(TTF));
-        try {
-            FreeTypeFontGenerator.FreeTypeFontParameter p = new FreeTypeFontGenerator.FreeTypeFontParameter();
-            p.size = size;
-            p.minFilter = Texture.TextureFilter.Linear;
-            p.magFilter = Texture.TextureFilter.Linear;
-            p.hinting = FreeTypeFontGenerator.Hinting.AutoMedium;
-            p.characters = chars;
-            return gen.generateFont(p);
-        } finally {
-            gen.dispose();
-        }
+        return BsFonts.incremental(Gdx.files.internal(TTF), size);
     }
 
     // =================== 主题切换（核心） ===================

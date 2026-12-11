@@ -180,19 +180,17 @@ public class BsSwitch extends Table {
                     : checked
                             ? BsPalette.PRIMARY.getMain()
                             : BsTheme.tm();
-            if (BsQuad.available()) {
-                // 着色器画（2026-12-11）：圆角矩形按"离边多远"抗锯齿，轨道的两头和滑块都是平滑的，滑块滑动时停在小数位置上也不糊。
-                // 以前（下面留着的老画法）拿 ShapeRenderer 画：圆是 20 段折线拼的、没有抗锯齿，偏好设置里一排开关看着像马赛克
-                float r = knobRadius();
-                tmpColor.set(trackColor);
-                tmpColor.a *= parentAlpha;
-                boolean drawn = BsQuad.roundRect(batch, getX(), getY(), getWidth(), getHeight(), getHeight() / 2f, tmpColor, null, 0f);
-                tmpColor.set(Color.WHITE);
-                tmpColor.a = parentAlpha;
-                drawn &= BsQuad.roundRect(batch, getX() + knobX - r, getY() + getHeight() / 2f - r, 2 * r, 2 * r, r, tmpColor, null, 0f);
-                // 画成了就不走老画法；画不了（batch 不是 SpriteBatch、中途出了毛病）接着往下，用老画法补上
-                if (drawn) return;
-            }
+            // 着色器画（2026-12-11）：圆角矩形按"离边多远"抗锯齿，轨道的两头和滑块都是平滑的，滑块滑动时停在小数位置上也不糊。
+            // 以前（下面留着的老画法）拿 ShapeRenderer 画：圆是 20 段折线拼的、没有抗锯齿，偏好设置里一排开关看着像马赛克
+            float kr = knobRadius();
+            tmpColor.set(trackColor);
+            tmpColor.a *= parentAlpha;
+            boolean drawn = BsQuad.roundRect(batch, getX(), getY(), getWidth(), getHeight(), getHeight() / 2f, tmpColor, null, 0f);
+            tmpColor.set(Color.WHITE);
+            tmpColor.a = parentAlpha;
+            drawn &= BsQuad.roundRect(batch, getX() + knobX - kr, getY() + getHeight() / 2f - kr, 2 * kr, 2 * kr, kr, tmpColor, null, 0f);
+            // 画成了就不走老画法；画不了（没有 GL、着色器编不过、batch 不认）接着往下，用老画法补上
+            if (drawn) return;
             // 老画法：没有 GL（无头自检）或者着色器编不过的时候
             batch.end();
             try {

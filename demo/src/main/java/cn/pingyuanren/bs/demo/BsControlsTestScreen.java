@@ -15,6 +15,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import cn.pingyuanren.bs.ui.BsQuadBatch;
 import com.badlogic.gdx.scenes.scene2d.ui.Container;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
@@ -95,7 +96,7 @@ public class BsControlsTestScreen extends ScreenAdapter {
     public BsControlsTestScreen(BsControlsTestApp app) {
         this.app = app;
         this.skin = app.getSkin();
-        this.stage = new Stage(new StretchViewport(WIN_W, WIN_H));
+        this.stage = new Stage(new StretchViewport(WIN_W, WIN_H), new BsQuadBatch());
 
         // 初始化 6 个 module（传入共享依赖；不再依赖主类实例）
         basicMods    = new BsBasicModules(skin, stage, this::setStatus);

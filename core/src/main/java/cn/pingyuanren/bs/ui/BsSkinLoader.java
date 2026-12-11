@@ -149,9 +149,16 @@ public final class BsSkinLoader {
                 p.hinting = FreeTypeFontGenerator.Hinting.AutoMedium;
             }
 
+            if (config.getBoolean("incremental", false)) {
+                // 增量（配置里写 "incremental": true，2026-12-11 加）：启动只烘焙 characters 里的字，往后遇到没烘焙的现画进贴图页。
+                // 生成完 generator 不能放（字体往后还要用它），BsFonts 让它跟着字体走
+                BitmapFont font = BsFonts.incremental(gen, p);
+                gen = null;
+                return font;
+            }
             return gen.generateFont(p);
         } finally {
-            gen.dispose();
+            if (gen != null) gen.dispose();
         }
     }
 

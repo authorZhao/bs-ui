@@ -171,7 +171,7 @@ public class BsSkinApp extends Game {
         fonts.putAll(fontCache);
 
         // ③ 旋转器 overlay stage（独立）
-        overlayStage = new Stage(new ScreenViewport());
+        overlayStage = new Stage(new ScreenViewport(), new BsQuadBatch());
         buildLoadingOverlay();
 
         // ④ 立即进入测试台

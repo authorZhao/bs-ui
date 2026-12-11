@@ -159,10 +159,15 @@ public final class BsQuad {
      * 坐标是 batch 现在的坐标（Actor 的 draw 里就是它父容器的那一套），半透明的颜色照常，父容器的不透明度由调用的人乘进颜色里。
      *
      * @param radius 圆角半径，超过短边的一半按一半算
-     * @return 画了没有。没有 GL、着色器编不过、batch 不是 SpriteBatch 的时候是 false，调用的人走老画法
+     * @return 画了没有。batch 是 {@link BsQuadBatch} 的时候直接排进它那一批（不切着色器）；是普通的 SpriteBatch 的时候借它画一块；
+     *         没有 GL、着色器编不过、batch 是别的种类的时候是 false，调用的人走老画法
      */
     public static boolean roundRect(Batch batch, float x, float y, float width, float height, float radius,
                                     Color fill, Color border, float borderWidth) {
+        if (batch instanceof BsQuadBatch quads && quads.shapesReady()) {
+            quads.roundRect(x, y, width, height, radius, fill, border, borderWidth);
+            return true;
+        }
         if (!available() || !(batch instanceof SpriteBatch)) return false;
         try {
             float w = Math.max(1f, width), h = Math.max(1f, height);
