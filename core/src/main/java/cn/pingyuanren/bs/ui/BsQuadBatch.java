@@ -45,8 +45,9 @@ import lombok.extern.slf4j.Slf4j;
  * }
  * }</pre>
  *
- * <p><b>支持得不如 SpriteBatch 全的地方</b>：不能换着色器（一批里混着形状，换了就对不上顶点格式；调 {@link #setShader}
- * 是没有用的，记一条警告）；形状的颜色是明明白白给的，不乘 {@link #setColor} 的那个色。
+ * <p><b>换着色器</b>（{@link #setShader}）规矩同 SpriteBatch：先存旧的、set 新的、用完 set 回来都行——换着色器期间贴图走一份
+ * 同 SpriteBatch 顶点格式的网格，给 SpriteBatch 写的着色器直接能用；形状还是用自己的着色器画，次序不变（2026-12-11 补，见那个方法的说明）。
+ * <b>同 SpriteBatch 不一样的地方</b>只有一处：形状的颜色是明明白白给的，不乘 {@link #setColor} 的那个色。
  * 着色器编不过、网格建不出来的时候，它退成一个普通的 SpriteBatch：贴图照常画，形状不画。</p>
  *
  * @author authorZhao
@@ -160,6 +161,16 @@ public final class BsQuadBatch implements Batch {
     private final float[] vertices = new float[MAX_VERTICES * VERTEX_SIZE];
     /** 已经写到哪儿（按顶点里的数计）。 */
     private int idx;
+    /**
+     * 别人换上的着色器（{@link #setShader}），null = 用自己的。这种时候贴图走下面那份"同 SpriteBatch 的 5 个数"的顶点和网格：
+     * 给 SpriteBatch 写的着色器认的是 a_position / a_color / a_texCoord0 三个属性，自己这份多出来的形状参数它没有
+     * （libGDX 绑网格的时候按网格的每个属性去着色器里找，找不到名字就抛异常），而且形状顶点里放的是形状参数不是贴图坐标，给它也是乱的。
+     */
+    private ShaderProgram customShader;
+    private Mesh spriteMesh;
+    private static final int SPRITE_VERTEX_SIZE = 5;          // x、y、颜色、u、v
+    private final float[] spriteVertices = new float[MAX_VERTICES * SPRITE_VERTEX_SIZE];
+    private int spriteIdx;
     private final Matrix4 projectionMatrix = new Matrix4(), transformMatrix = new Matrix4(), combinedMatrix = new Matrix4();
     /** 一个屏幕像素在这批坐标里有多大。 */
     private float pixelX = 1f, pixelY = 1f;
@@ -171,18 +182,29 @@ public final class BsQuadBatch implements Batch {
     private int blendSrcFunc = GL20.GL_SRC_ALPHA, blendDstFunc = GL20.GL_ONE_MINUS_SRC_ALPHA;
     private int blendSrcFuncAlpha = GL20.GL_SRC_ALPHA, blendDstFuncAlpha = GL20.GL_ONE_MINUS_SRC_ALPHA;
     private int renderCalls, totalRenderCalls, maxQuadsInBatch;
-    private boolean warnedShader;
 
     /**
      * 得在有 GL 的线程上调（要编译着色器、建网格）。没有 GL 的时候（无头自检里）它只攒顶点、不画，
      * {@link #shapesReady()} 照样是 true——给无头自检核对"每个数落在着色器要的格子里"用（gdx-md 的 {@code GpuShapesSelfCheck}）。
+     *
+     * <p><b>退路</b>：拿 {@code -Dbs.noQuadBatch=true} 起的话（哪个项目都认这一个开关），它就是一副普通的 SpriteBatch，
+     * 贴图照常画、形状不画——界面上出了毛病拿它退回去。着色器编不过、网格建不出来的时候自动也是这样。</p>
      */
     public BsQuadBatch () {
         if (Gdx.gl20 == null) {
             program = null;
             mesh = null;
+            spriteMesh = null;
             white = null;
             fallback = null;
+            return;
+        }
+        if (Boolean.getBoolean("bs.noQuadBatch")) {
+            program = null;
+            mesh = null;
+            spriteMesh = null;
+            white = null;
+            fallback = new SpriteBatch();
             return;
         }
         ShaderProgram compiled;
@@ -197,7 +219,7 @@ public final class BsQuadBatch implements Batch {
             log.warn("BsQuadBatch 的着色器起不来，贴图照常画、形状不画", t);
             compiled = null;
         }
-        Mesh built = null;
+        Mesh built = null, sprites = null;
         Texture tex = null;
         if (compiled != null) {
             try {
@@ -215,6 +237,12 @@ public final class BsQuadBatch implements Batch {
                 built.setIndices(indices);
                 built.getIndexData().bind();                   // 先绑一回，把索引传上去（同 SpriteBatch）
                 built.getIndexData().unbind();
+                // 换着色器的时候贴图用的那份网格：同 SpriteBatch 的顶点格式
+                sprites = new Mesh(Gdx.gl30 != null ? Mesh.VertexDataType.VertexBufferObjectWithVAO : Mesh.VertexDataType.VertexBufferObject,
+                        false, MAX_VERTICES, MAX_INDICES, spriteAttributes());
+                sprites.setIndices(indices);
+                sprites.getIndexData().bind();
+                sprites.getIndexData().unbind();
                 Pixmap pix = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
                 pix.drawPixel(0, 0, 0xffffffff);
                 tex = new Texture(pix);
@@ -222,13 +250,16 @@ public final class BsQuadBatch implements Batch {
             } catch (Throwable t) {
                 log.warn("BsQuadBatch 的网格建不起来，贴图照常画、形状不画", t);
                 if (built != null) built.dispose();
+                if (sprites != null) sprites.dispose();
                 built = null;
+                sprites = null;
                 compiled.dispose();
                 compiled = null;
             }
         }
         program = compiled;
         mesh = built;
+        spriteMesh = sprites;
         white = tex;
         fallback = compiled == null ? new SpriteBatch() : null;
         projectionMatrix.setToOrtho2D(0, 0, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
@@ -242,6 +273,14 @@ public final class BsQuadBatch implements Batch {
                 new VertexAttribute(Usage.Generic, 4, "a_shape0"),
                 new VertexAttribute(Usage.Generic, 4, "a_shape1"),
                 new VertexAttribute(Usage.ColorPacked, 4, "a_fill")};
+    }
+
+    /** 同 SpriteBatch 自己的那三个属性（次序也同）：给 SpriteBatch 写的着色器直接能用。 */
+    private static VertexAttribute[] spriteAttributes () {
+        return new VertexAttribute[]{
+                new VertexAttribute(Usage.Position, 2, ShaderProgram.POSITION_ATTRIBUTE),
+                new VertexAttribute(Usage.ColorPacked, 4, ShaderProgram.COLOR_ATTRIBUTE),
+                new VertexAttribute(Usage.TextureCoordinates, 2, ShaderProgram.TEXCOORD_ATTRIBUTE + "0")};
     }
 
     /** 形状画不画得了（着色器编过了、网格建成了）。 */
@@ -324,6 +363,17 @@ public final class BsQuadBatch implements Batch {
     private void shape (int kind, float x, float y, float w, float h, float r, float p4, float p5, float p6, float p7,
                         Color fill, Color border) {
         checkDrawing();
+        if (customShader != null) {
+            // 换着色器的时候要画形状：先把别人着色器的那一批贴图画掉，换回自己的画这一块、马上画出去，再换回去——先后的次序不变
+            ShaderProgram other = customShader;
+            flush();
+            customShader = null;
+            shape(kind, x, y, w, h, r, p4, p5, p6, p7, fill, border);
+            flush();
+            customShader = other;
+            if (Gdx.gl20 != null) bindCurrent();
+            return;
+        }
         if (idx + 4 * VERTEX_SIZE > vertices.length) flush();
         // 这一块比形状四面各多留一圈：边上那一像素有一半落在形状外头，不给它留地方就画不着
         float pad = Math.max(1f, 2f * Math.max(pixelX, pixelY));
@@ -371,11 +421,22 @@ public final class BsQuadBatch implements Batch {
 
     private void beforeSprite (Texture texture) {
         if (texture != lastTexture) switchTexture(texture);
-        else if (idx + 4 * VERTEX_SIZE > vertices.length) flush();      // 攒到头了（原样的顶点一次只进一个，可能停在半块上）
+        else if (customShader != null ? spriteIdx + 4 * SPRITE_VERTEX_SIZE > spriteVertices.length
+                : idx + 4 * VERTEX_SIZE > vertices.length) flush();   // 攒到头了（原样的顶点一次只进一个，可能停在半块上）
     }
 
+    /** 写一个贴图的顶点：换着色器的时候按 SpriteBatch 的 5 个数写，平常按自己这份 14 个数写。 */
     private int vertex (int i, float x, float y, float u, float v) {
         float[] vertices = this.vertices;
+        if (customShader != null) {
+            vertices = spriteVertices;
+            vertices[i] = x;
+            vertices[i + 1] = y;
+            vertices[i + 2] = colorPacked;
+            vertices[i + 3] = u;
+            vertices[i + 4] = v;
+            return i + SPRITE_VERTEX_SIZE;
+        }
         vertices[i] = x;
         vertices[i + 1] = y;
         vertices[i + 2] = colorPacked;
@@ -389,12 +450,14 @@ public final class BsQuadBatch implements Batch {
     private void quad (Texture texture, float x1, float y1, float u1, float v1, float x2, float y2, float u2, float v2,
                        float x3, float y3, float u3, float v3, float x4, float y4, float u4, float v4) {
         beforeSprite(texture);
-        int i = idx;
+        boolean custom = customShader != null;
+        int i = custom ? spriteIdx : idx;
         i = vertex(i, x1, y1, u1, v1);
         i = vertex(i, x2, y2, u2, v2);
         i = vertex(i, x3, y3, u3, v3);
         vertex(i, x4, y4, u4, v4);
-        idx = i + VERTEX_SIZE;
+        if (custom) spriteIdx = i + SPRITE_VERTEX_SIZE;
+        else idx = i + VERTEX_SIZE;
     }
 
     @Override
@@ -509,6 +572,28 @@ public final class BsQuadBatch implements Batch {
         }
         checkDrawing();
         if (texture != lastTexture) switchTexture(texture);
+        if (customShader != null) {
+            // 换着色器的时候顶点格式同 SpriteBatch：整段照抄（同 SpriteBatch 自己的写法）
+            int length = this.spriteVertices.length;
+            int remaining = length - spriteIdx;
+            if (remaining == 0) {
+                flush();
+                remaining = length;
+            }
+            int copy = Math.min(remaining, count);
+            System.arraycopy(spriteVertices, offset, this.spriteVertices, spriteIdx, copy);
+            spriteIdx += copy;
+            count -= copy;
+            while (count > 0) {
+                offset += copy;
+                flush();
+                copy = Math.min(length, count);
+                System.arraycopy(spriteVertices, offset, this.spriteVertices, 0, copy);
+                spriteIdx += copy;
+                count -= copy;
+            }
+            return;
+        }
         int end = offset + count - 4;
         for (int at = offset; at <= end; at += 5) {
             if (idx == vertices.length) flush();
@@ -673,6 +758,7 @@ public final class BsQuadBatch implements Batch {
         renderCalls = 0;
         if (Gdx.gl != null) Gdx.gl.glDepthMask(false);
         setupMatrices();
+        bindCurrent();                                              // 同 SpriteBatch.begin：绑上现在该用的程序（自己的，或者 setShader 换上的）
         drawing = true;
     }
 
@@ -683,7 +769,7 @@ public final class BsQuadBatch implements Batch {
             return;
         }
         if (!drawing) throw new IllegalStateException("BsQuadBatch.begin must be called before end.");
-        if (idx > 0) flush();
+        if (idx > 0 || spriteIdx > 0) flush();
         lastTexture = null;
         drawing = false;
         if (Gdx.gl != null) {
@@ -692,11 +778,17 @@ public final class BsQuadBatch implements Batch {
         }
     }
 
-    /** 把攒着的画出去：一回绘制，贴图和形状都在里头。 */
+    /**
+     * 把攒着的画出去：一回绘制，贴图和形状都在里头。换着色器的时候走 {@link #flushCustom()}。
+     */
     @Override
     public void flush () {
         if (fallback != null) {
             fallback.flush();
+            return;
+        }
+        if (customShader != null) {
+            flushCustom();
             return;
         }
         if (idx == 0) return;
@@ -710,18 +802,57 @@ public final class BsQuadBatch implements Batch {
         if (quads > maxQuadsInBatch) maxQuadsInBatch = quads;
         (lastTexture != null ? lastTexture : white).bind();
         mesh.setVertices(vertices, 0, idx);
-        if (blendingDisabled) {
-            Gdx.gl.glDisable(GL20.GL_BLEND);
-        } else {
-            Gdx.gl.glEnable(GL20.GL_BLEND);
-            Gdx.gl.glBlendFuncSeparate(blendSrcFunc, blendDstFunc, blendSrcFuncAlpha, blendDstFuncAlpha);
-        }
+        applyBlend();
         program.bind();
         program.setUniformMatrix("u_projTrans", combinedMatrix);
         program.setUniformf("u_pixel", pixelX, pixelY);
         program.setUniformi("u_texture", 0);
         mesh.render(program, GL20.GL_TRIANGLES, 0, quads * 6);
         idx = 0;
+    }
+
+    /** 换着色器的那一批：SpriteBatch 格式的顶点，交给人家的着色器画（它的 uniform 在换上去的时候设过了）。 */
+    private void flushCustom () {
+        if (spriteIdx == 0) return;
+        if (spriteMesh == null) {                                  // 没有 GL（无头自检）
+            spriteIdx = 0;
+            return;
+        }
+        renderCalls++;
+        totalRenderCalls++;
+        int quads = spriteIdx / (4 * SPRITE_VERTEX_SIZE);
+        if (quads > maxQuadsInBatch) maxQuadsInBatch = quads;
+        (lastTexture != null ? lastTexture : white).bind();
+        spriteMesh.setVertices(spriteVertices, 0, spriteIdx);
+        applyBlend();
+        customShader.bind();
+        spriteMesh.render(customShader, GL20.GL_TRIANGLES, 0, quads * 6);
+        spriteIdx = 0;
+    }
+
+    /** 混合的开和函数（同 SpriteBatch.flush 里那几句）。 */
+    private void applyBlend () {
+        if (blendingDisabled) {
+            Gdx.gl.glDisable(GL20.GL_BLEND);
+        } else {
+            Gdx.gl.glEnable(GL20.GL_BLEND);
+            Gdx.gl.glBlendFuncSeparate(blendSrcFunc, blendDstFunc, blendSrcFuncAlpha, blendDstFuncAlpha);
+        }
+    }
+
+    /** 绑上现在该用的程序、把矩阵给它（同 SpriteBatch 的 setupMatrices）。没有 GL 的时候什么都不做。 */
+    private void bindCurrent () {
+        if (Gdx.gl20 == null) return;
+        if (customShader != null) {
+            customShader.bind();
+            customShader.setUniformMatrix("u_projTrans", combinedMatrix);
+            customShader.setUniformi("u_texture", 0);
+        } else if (program != null) {
+            program.bind();
+            program.setUniformMatrix("u_projTrans", combinedMatrix);
+            program.setUniformf("u_pixel", pixelX, pixelY);
+            program.setUniformi("u_texture", 0);
+        }
     }
 
     @Override
@@ -756,6 +887,7 @@ public final class BsQuadBatch implements Batch {
         float sy = Math.abs(p[Matrix4.M11]) < 1e-6f ? 1f : (float) Math.hypot(c[Matrix4.M01], c[Matrix4.M11]) / Math.abs(p[Matrix4.M11]) * ratio;
         pixelX = 1f / Math.max(sx, 1e-4f);
         pixelY = 1f / Math.max(sy, 1e-4f);
+        if (drawing) bindCurrent();                                // 画着的时候换了矩阵：马上交给现在绑着的程序（换着色器的时候 flush 不再设它）
     }
 
     @Override
@@ -892,8 +1024,13 @@ public final class BsQuadBatch implements Batch {
     }
 
     /**
-     * 不支持换着色器：一批里混着形状，换了顶点格式就对不上。记一条警告，照自己的着色器画。
-     * （{@code null} 或者它自己的那一个：本来就是，不用管。）
+     * 换着色器，规矩同 SpriteBatch（2026-12-11 补。用户问："我先把旧的存住、set 新的，用完再 set 回来，有问题吗"——没问题；
+     * 头一回我这儿是直接忽略的）：把攒着的先画掉，后头画的贴图就用它的；给它 null（或者 {@link #getShader()} 存下来的自己那一个）是换回来。
+     *
+     * <p>给它的着色器得是给 SpriteBatch 写的那种（{@code a_position} / {@code a_color} / {@code a_texCoord0}，
+     * {@code u_projTrans}、{@code u_texture}）：换着色器的时候贴图走一份同 SpriteBatch 顶点格式的网格（见 {@link #customShader}），
+     * 不是自己这份带形状参数的。换着色器期间要画形状（圆角矩形这些）的话，形状还是用自己的着色器画、画在它那一批贴图之后，
+     * 然后接着用它的——先后的次序不变。</p>
      */
     @Override
     public void setShader (ShaderProgram shader) {
@@ -901,16 +1038,18 @@ public final class BsQuadBatch implements Batch {
             fallback.setShader(shader);
             return;
         }
-        if (shader == null || shader == program) return;
-        flush();
-        if (warnedShader) return;
-        warnedShader = true;
-        log.warn("BsQuadBatch 不支持换着色器（一批里混着形状）：调了 setShader 也没用，照它自己的画");
+        if (shader == program) shader = null;                      // getShader() 存下来的自己那一个：是换回来的意思
+        if (shader == customShader) return;
+        if (shader != null && Gdx.gl20 != null && !shader.isCompiled()) throw new IllegalArgumentException("shader not compiled");
+        if (drawing) flush();
+        customShader = shader;
+        if (drawing) bindCurrent();
     }
 
+    /** 现在用的是哪一个：{@link #setShader} 换上的；没换的话是自己这份（着色器编不过、退回 SpriteBatch 的时候是 SpriteBatch 的）。 */
     @Override
     public ShaderProgram getShader () {
-        return fallback != null ? fallback.getShader() : program;
+        return fallback != null ? fallback.getShader() : customShader != null ? customShader : program;
     }
 
     @Override
@@ -926,6 +1065,7 @@ public final class BsQuadBatch implements Batch {
     @Override
     public void dispose () {
         if (mesh != null) mesh.dispose();
+        if (spriteMesh != null) spriteMesh.dispose();
         if (program != null) program.dispose();
         if (white != null) white.dispose();
         if (fallback != null) fallback.dispose();

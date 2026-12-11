@@ -12,7 +12,9 @@ package cn.pingyuanren.bs.ui;
 
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
+import com.badlogic.gdx.utils.viewport.Viewport;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.*;
@@ -155,6 +157,21 @@ public final class BsUI {
 
 
     // =================== 静态访问 API（VISUI 风格） ===================
+
+    /**
+     * 建一个"圆角走 GPU"的 {@link Stage}（2026-12-11）：别的都同 {@code new Stage(viewport)}，只是批处理器换成了 {@link BsQuadBatch}
+     * ——皮肤里圆角的底（按钮、滑块、进度条、滚动面板的轨、输入框、列表、菜单项）、开关、加载器、环形进度条这些就用距离场画，
+     * 边是平滑的、拉多宽都不出锯齿。别的项目要用 GPU 画的形状，接法就这一处（gdx-md 的文本绘图是它自己另外往这个批处理器里画的）。
+     *
+     * <p>同 SpriteBatch 的地方：贴图、九宫格、字、裁剪、矩阵、混合都一样，3D（{@code ModelBatch}）和界面来回切也一样用；
+     * {@code stage.dispose()} 连批处理器一起放。换着色器（{@code setShader}）同 SpriteBatch：先存旧的、set 新的、用完 set 回来都行。
+     * <b>同 SpriteBatch 不一样的地方</b>只有一处：
+     * 形状的颜色是明明白白给的，不乘 {@code batch.setColor}。着色器编不过、网格建不出来的时候自动退回普通的 SpriteBatch；
+     * 拿 {@code -Dbs.noQuadBatch=true} 起的时候也是（界面上出了毛病拿它退回去）。</p>
+     */
+    public static Stage newStage(Viewport viewport) {
+        return new Stage(viewport, new BsQuadBatch());
+    }
 
     /** 当前激活的 skin。所有组件从这里取（不持有自己的字段）。 */
     public static Skin getSkin() {
