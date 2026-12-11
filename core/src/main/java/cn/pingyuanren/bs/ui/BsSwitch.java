@@ -41,8 +41,8 @@ import java.util.function.Consumer;
  * stage.addActor(sw);
  * }</pre>
  *
- * <p>实现：自绘 Actor（轨道）+ 一个圆形滑块（用 accent 色填充）。
- * 切换时用 Actions.moveTo 平滑滑动滑块。</p>
+ * <p>实现：自绘 Actor（轨道）+ 一个圆形滑块。轨道和滑块由 GPU 的着色器画（{@link BsQuad}：圆角矩形按"离边多远"抗锯齿，
+ * 边是平滑的；2026-12-11 起——以前拿 ShapeRenderer 画，圆是折线拼的、边上一格一格的）；切换时滑块平滑滑过去。</p>
  * @author authorZhao
  * @since 2026-07-16
  */
@@ -171,8 +171,29 @@ public class BsSwitch extends Table {
             knobX += (targetKnobX - knobX) * Math.min(1, delta * speed);
         }
 
+        private final Color tmpColor = new Color();
+
         @Override
         public void draw(Batch batch, float parentAlpha) {
+            Color trackColor = disabledLocal
+                    ? BsTheme.td()
+                    : checked
+                            ? BsPalette.PRIMARY.getMain()
+                            : BsTheme.tm();
+            if (BsQuad.available()) {
+                // 着色器画（2026-12-11）：圆角矩形按"离边多远"抗锯齿，轨道的两头和滑块都是平滑的，滑块滑动时停在小数位置上也不糊。
+                // 以前（下面留着的老画法）拿 ShapeRenderer 画：圆是 20 段折线拼的、没有抗锯齿，偏好设置里一排开关看着像马赛克
+                float r = knobRadius();
+                tmpColor.set(trackColor);
+                tmpColor.a *= parentAlpha;
+                boolean drawn = BsQuad.roundRect(batch, getX(), getY(), getWidth(), getHeight(), getHeight() / 2f, tmpColor, null, 0f);
+                tmpColor.set(Color.WHITE);
+                tmpColor.a = parentAlpha;
+                drawn &= BsQuad.roundRect(batch, getX() + knobX - r, getY() + getHeight() / 2f - r, 2 * r, 2 * r, r, tmpColor, null, 0f);
+                // 画成了就不走老画法；画不了（batch 不是 SpriteBatch、中途出了毛病）接着往下，用老画法补上
+                if (drawn) return;
+            }
+            // 老画法：没有 GL（无头自检）或者着色器编不过的时候
             batch.end();
             try {
                 SR.setProjectionMatrix(batch.getProjectionMatrix());
@@ -182,11 +203,6 @@ public class BsSwitch extends Table {
                 try {
                     SR.translate(getX(), getY(), 0);
                     // 轨道（圆角矩形 = 圆角胶囊）
-                    Color trackColor = disabledLocal
-                            ? BsTheme.td()
-                            : checked
-                                    ? BsPalette.PRIMARY.getMain()
-                                    : BsTheme.tm();
                     SR.setColor(trackColor);
                     float r = getHeight() / 2f;
                     roundRect(SR, 0, 0, getWidth(), getHeight(), r);

@@ -32,7 +32,7 @@ libGDX `com.badlogic.gdx.scenes.scene2d.ui` 自带约 **16 个**组件：`Button
 | **BsCheckBox** | `CheckBox` | 方框勾选 | 薄封装，用 bs-ui skin 样式：圆角方框（没勾 = 边线色的边框 + 底色，勾上 = 主色铺满 + 白色的勾），图标画的时候逐像素算覆盖率（没有锯齿），和文字之间留 6 像素；悬停、禁用各有一套图标（禁用时边框 / 底色 / 文字都换成 bs-text-disabled）。皮肤包（json + 图集）里样式缺的那几张建皮肤时自动补上 |
 | **BsRadioButton** | `CheckBox` | 圆形单选 | `"radio"` 样式：圆形图标（没选中 = 边线色的圆环，选中 = 主色的圆环 + 正中一个圆点），和文字之间留 6 像素；悬停、禁用各有一套图标（禁用时圆环、圆点、文字都换成 bs-text-disabled）。图标的颜色都跟着主题走，皮肤包（json + 图集）里样式缺的那几张建皮肤时自动补上 |
 | **BsRadioButtonGroup** | 普通类 | 单选互斥组 | 用 libGDX `ButtonGroup` 强制互斥，修复旧版 static GROUP 多屏共享问题 |
-| **BsSwitch** | `Table` | iOS 风格滑动开关 | **libGDX 无此组件**。自绘 Track + 滑块，`Actions.moveTo` 平滑滑动 |
+| **BsSwitch** | `Table` | iOS 风格滑动开关 | **libGDX 无此组件**。自绘 Track + 滑块，滑块平滑滑动；轨道和滑块由 GPU 的着色器画（`BsQuad`，圆角矩形按"离边多远"抗锯齿，2026-12-11 起——以前拿 ShapeRenderer 画，边上一格一格的） |
 
 **BsButton 用法**（三维样式是核心）：
 
