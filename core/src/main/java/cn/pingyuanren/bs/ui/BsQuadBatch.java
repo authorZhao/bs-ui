@@ -379,7 +379,10 @@ public final class BsQuadBatch implements Batch {
         float pad = Math.max(1f, 2f * Math.max(pixelX, pixelY));
         float hw = w / 2f, hh = h / 2f;
         float edge = (border != null ? border : fill).toFloatBits();
-        float inside = fill != null ? fill.toFloatBits() : 0f;
+        // 不铺底、只描边的（边框、悬停的亮边、双圈）：边线里侧晕开的那一段取边线的颜色、透明度算 0。
+        // 以前这儿给的是 0（透明的黑）：着色器按 inner 在边线色和填充色之间混，颜色跟着往黑上走、透明度也跟着往下掉，
+        // 混出来等于把边线色乘了两遍——边线里侧那一行比周围的底色还暗一截（2026-12-12 gdx-md 查悬停亮边的真像素看出来的）
+        float inside = fill != null ? fill.toFloatBits() : border != null ? Color.toFloatBits(border.r, border.g, border.b, 0f) : 0f;
         int i = idx;
         i = corner(i, x - pad, y - pad, -hw - pad, -hh - pad, kind, hw, hh, r, p4, p5, p6, p7, edge, inside);
         i = corner(i, x + w + pad, y - pad, hw + pad, -hh - pad, kind, hw, hh, r, p4, p5, p6, p7, edge, inside);
