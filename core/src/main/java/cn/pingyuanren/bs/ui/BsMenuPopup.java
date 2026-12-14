@@ -437,6 +437,10 @@ public class BsMenuPopup {
         Color muted = skin.has("bs-text-muted", Color.class) ? skin.get("bs-text-muted", Color.class) : new Color(0x808088ff);
         style.vScroll = new SolidBar(BsSkinFactory.drawableOf(new Color(border.r, border.g, border.b, 0.25f)), BAR_WIDTH, 0f);
         style.vScrollKnob = new SolidBar(BsSkinFactory.drawableOf(new Color(muted.r, muted.g, muted.b, 0.6f)), BAR_WIDTH, BAR_MIN_KNOB);
+        // 不要皮肤那份底板（2026-12-15，0.4.15）：外层的面板已经有底了，滚动面板再画一层就是里外两道框；
+        // 那块底板四边还各带 10 像素留白，把放项的地方又吃掉一圈——最宽的那一项（带快捷键的那种）右边被滑块压住
+        // （gdx-md 文件树的右键菜单，150% 下要滚的时候看出来的）
+        style.background = null;
         return style;
     }
 

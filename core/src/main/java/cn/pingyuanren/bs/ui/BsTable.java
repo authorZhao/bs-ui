@@ -11,6 +11,7 @@
 package cn.pingyuanren.bs.ui;
 
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
@@ -214,6 +215,7 @@ public class BsTable extends Table {
         Skin skin = BsUI.getSkin();
         int realCols = Math.max(headers.size(), firstRowLen());
         int totalCols = realCols + (checkedColumnVisible ? 1 : 0);
+        float rowH = rowHeight(skin);
 
         // 表头
         if (!headers.isEmpty()) {
@@ -222,7 +224,7 @@ public class BsTable extends Table {
                 Container<Label> hw = new Container<>(empty);
                 hw.setBackground(skin.getDrawable("bs-menu-bar-bg"));
                 hw.fill();
-                add(hw).width(checkColWidth).height(28).pad(0);
+                add(hw).width(checkColWidth).height(rowH).pad(0);
             }
             for (int c = 0; c < headers.size(); c++) {
                 final int col = c;
@@ -248,7 +250,7 @@ public class BsTable extends Table {
                         }
                     });
                 }
-                add(hw).width(widthOf(c)).height(28).pad(0);
+                add(hw).width(widthOf(c)).height(rowH).pad(0);
             }
             row();
             // 分隔线
@@ -286,7 +288,7 @@ public class BsTable extends Table {
                         }
                     });
                 }
-                add(cbWrap).width(checkColWidth).height(28).pad(0);
+                add(cbWrap).width(checkColWidth).height(rowH).pad(0);
             }
 
             // 数据 cell（Label）
@@ -301,7 +303,7 @@ public class BsTable extends Table {
                 cw.left();
                 if (colWidths != null) cw.minWidth(0);   // 同表头：放开最小宽，省略号才生效（0.3.12）
                 cw.setBackground(rowBg(isSelected, false));
-                add(cw).width(widthOf(c)).height(28).pad(0);
+                add(cw).width(widthOf(c)).height(rowH).pad(0);
             }
             row();
 
@@ -385,6 +387,19 @@ public class BsTable extends Table {
             }
         }
     }
+
+    /**
+     * LABEL 模式下一行多高：跟着字走——字体的一行高度再加一点上下留白，最小还是 {@value #ROW_HEIGHT}。
+     * 以前写死 28 像素：界面比例放大、字体跟着大的时候（gdx-md 150%），字比行还高，挤在一行里
+     * （2026-12-15，0.4.15：回收站那张表看出来的）。
+     */
+    public static float rowHeight(Skin skin) {
+        float line = skin != null && skin.has("default", BitmapFont.class) ? skin.getFont("default").getLineHeight() : 0f;
+        return Math.max(ROW_HEIGHT, line + 6f);
+    }
+
+    /** LABEL 模式一行的最小高度（像素）。 */
+    private static final float ROW_HEIGHT = 28f;
 
     /** 切换某行选中状态（LABEL 模式）。 */
     private void toggleRowSelection(int row) {
