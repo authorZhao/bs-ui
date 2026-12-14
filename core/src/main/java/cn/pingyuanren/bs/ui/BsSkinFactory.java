@@ -443,6 +443,10 @@ public final class BsSkinFactory {
         }
         if (!skin.has("default", ListStyle.class)) {
             ListStyle ls = new ListStyle(font, Color.WHITE, darkText, skin.getDrawable("bs-list-bg"));
+            // 列表自己的底板（2026-12-15，0.4.15）：上面那块圆角的底板以前做了却没挂上来——ListStyle 四样的那个构造函数里没有底板这一项，
+            // 列表（下拉框展开出来的那张也是）一直是透明的，全靠外面滚动面板的底板撑着。哪个应用把滚动面板的底板去掉
+            // （嫌它四边各占一圈留白），列表后头的东西就全透出来了（gdx-md 偏好设置里的下拉：用户报的"下拉没啥背景，能看到背景后面的东西"）。
+            ls.background = skin.getDrawable("bs-list-bg");
             ls.selection = skin.getDrawable("bs-list-selection");
             // bs-text-primary 是 Bs 主题的「深色文本」常量；显式注册到 skin 桶避免反查失败
             if (!skin.has("bs-text-primary", Color.class)) {
