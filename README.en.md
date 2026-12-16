@@ -49,7 +49,7 @@ Core components (90+), three themes (Light / Dark / Admin), FreeType CJK fonts, 
 ### 🖥️ Platforms & native support
 
 - **Desktop** 🪟🐧: LWJGL3 (Windows / Linux)
-- **Web** 🌐: TeaVM (HTML5 / WebAssembly, runs straight in the browser)
+- **Web** 🌐: TeaVM (HTML5 / WebAssembly, runs straight in the browser); IME input works in text fields — a hidden textarea is the IME target, the pinyin shows underlined and the candidate window follows the caret (since 0.4.17, see [docs/web-ime-en.md](./docs/web-ime-en.md))
 - 🧪 **GraalVM Native Image**: compile to a native executable (exe / elf) via `native-image` — instant startup, no JRE required
 - 🧪 **HTML → single-file native binary**: pack the Web build's HTML output into one `exe` / `elf` with the web-dev library — distribute a file that runs on double-click
 

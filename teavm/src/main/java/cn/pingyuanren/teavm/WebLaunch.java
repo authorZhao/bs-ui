@@ -14,6 +14,7 @@ package cn.pingyuanren.teavm;
 import cn.pingyuanren.bs.common.PlatformStatic;
 import cn.pingyuanren.bs.res.PakBootstrap;
 import cn.pingyuanren.teavm.font.BsJsGlyphRasterizer;
+import cn.pingyuanren.teavm.ime.BsJsImeBridge;
 import cn.pingyuanren.teavm.platform.TeaVmPlatform;
 import com.badlogic.gdx.ApplicationListener;
 import com.github.xpenatan.gdx.teavm.backends.web.WebApplication;
@@ -64,6 +65,8 @@ final class WebLaunch {
             // 字体：浏览器画（系统字体栈）
             BsJsGlyphRasterizer.register();
         }
+        // 输入法：隐藏的 textarea 顶替 canvas 当输入法目标，文字框里能输中文（canvas 得叫 "canvas"）
+        BsJsImeBridge.register();
         new WebApplication(pak ? new WithPak(app) : app, config);
     }
 

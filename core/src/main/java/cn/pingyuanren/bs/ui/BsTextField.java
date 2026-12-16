@@ -12,11 +12,16 @@ package cn.pingyuanren.bs.ui;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input.Keys;
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.g2d.Batch;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.TextField;
 import com.badlogic.gdx.scenes.scene2d.ui.TextField.TextFieldFilter;
+import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
 
 import java.lang.reflect.Field;
 
@@ -33,14 +38,86 @@ public class BsTextField extends TextField {
     /** 离下一次重复还有几秒（负数 = 还在起重复之前的那段等待里）。 */
     private float repeatTimer;
 
+    // =================== 输入法：组合中的文本 ===================
+
+    /** 原位组合的账（{@code ImeCompose}）。 */
+    private final ImeCompose compose = new ImeCompose();
+    /** 画的时候父节点给的透明度：下划线跟着文字一起淡。 */
+    private float drawnAlpha = 1f;
+    /** 下划线用的纯白小块（{@code BsSkinFactory} 全局缓存的，只拿来画，不放），颜色靠画笔的颜色。头一回画的时候才建：建它要 GL。 */
+    private static Drawable composeLine;
+
+    private static Drawable composeLine() {
+        Drawable d = composeLine;
+        if (d == null) composeLine = d = BsSkinFactory.drawableOf(Color.WHITE);
+        return d;
+    }
+
+    /** 文字框这边要办的事：组合中的文本放进 / 拿出文字里（空串 = 结束）。 */
+    private final ImeWiring.Host imeHost = preedit -> {
+        if (preedit.isEmpty()) endComposition();
+        else showComposition(preedit);
+    };
+
     public BsTextField(String text, Skin skin) {
         super(text, skin);
-        WebIme.attach(this);
+        attachIme();
     }
 
     public BsTextField(String text, Skin skin, String styleName) {
         super(text, skin, styleName);
-        WebIme.attach(this);
+        attachIme();
+    }
+
+    /** 输入法：登记了能用的桥（网页上是隐藏 textarea 那个）就走原地组合；没登记（别的工程的旧启动器）照旧在网页上弹窗。 */
+    private void attachIme() {
+        if (BsIme.inline()) ImeWiring.attach(this, imeHost);
+        else WebIme.attach(this);
+    }
+
+    /** 现在是不是在输入法组合中（拼音还没上屏那一段）。边输边搜、校验这些这时候该等一等。
+     *  组合期间 {@link #getText()} 里是带着预编辑文本的，不想要的话用 {@link #isComposing()} 等一等。 */
+    public boolean isComposing() {
+        return compose.on();
+    }
+
+    /** 组合中的预编辑文本；没在组合是空串。 */
+    public String composingText() {
+        return compose.preedit();
+    }
+
+    /** 设值以前先收尾输入法组合：不然预编辑文本会留在设进去的内容里。
+     *  （构造的时候 libGDX 自己也会调一回 setText，那会儿账本还没建，所以这儿要看一眼。） */
+    @Override
+    public void setText (String str) {
+        if (compose != null) endComposition();
+        super.setText(str);
+    }
+
+    /**
+     * 把预编辑文本放进文字里（原位）：从组合开始时的光标起的一段换成它，光标落在它末尾。
+     * <b>不走 {@code keyTyped}</b>：不进撤销栈、不发 {@code ChangeEvent}、不过 {@code TextFieldFilter} 和长度上限——
+     * 搜到一半的拼音不会触发"边输边搜"和校验，和 SDL3 桌面那边"组合中的文本不进文档"是一个意思。
+     */
+    private void showComposition(String preedit) {
+        if (isDisabled()) return;
+        // libGDX 没选区的时候 selectionStart 不跟着光标走（还是老值），所以没选区就两头都按光标算
+        compose.begin(text, cursor, hasSelection ? selectionStart : cursor);
+        text = compose.show(preedit);
+        cursor = selectionStart = compose.caret();
+        hasSelection = false;
+        updateDisplayText();
+    }
+
+    /** 组合结束 / 取消：文字和选区还原成组合开始时的样子（提交的文本接着照常逐字 {@code keyTyped} 打进来）。 */
+    private void endComposition() {
+        if (!compose.on()) return;
+        text = compose.textBefore();
+        cursor = compose.cursorBefore();
+        selectionStart = compose.selectionBefore();
+        hasSelection = selectionStart != cursor;
+        compose.end();
+        updateDisplayText();
     }
 
     /// 程序化设值：绕过 TextFieldFilter。
@@ -79,6 +156,8 @@ public class BsTextField extends TextField {
 
             @Override
             public boolean keyTyped (InputEvent event, char character) {
+                // 还在输入法组合中就有字符进来（按约定后端会先把组合收尾，这儿兜一下）：先把框还原，不然预编辑文本留在文字里
+                if (compose.on()) endComposition();
                 // 后端（或者这层替它）补了一个字符：销一笔账
                 if (character == BACKSPACE) pendingBack = Math.max(0, pendingBack - 1);
                 else if (character == DELETE) pendingDel = Math.max(0, pendingDel - 1);
@@ -162,5 +241,52 @@ public class BsTextField extends TextField {
             // 前半周期设 0.2（画）、后半设 0.8（不画）→ 慢闪烁。
             CURSOR_BLINK.set(this, phase < 0.5f ? 0.2f : 0.8f);
         } catch (Throwable ignored) {}
+    }
+
+    // =================== 输入法：画的那一头 ===================
+
+    @Override
+    public void draw (Batch batch, float parentAlpha) {
+        drawnAlpha = parentAlpha;
+        super.draw(batch, parentAlpha);
+        // 光标在屏幕上的位置告诉输入法桥（候选窗跟着它）。组合中不报：候选窗别跟着拼音一个字一个字地跳
+        if (!compose.on()) reportCaret();
+    }
+
+    /** 光标那一行在屏幕上的哪儿（同 drawCursor 的算法）。 */
+    private void reportCaret() {
+        BitmapFont font = getStyle().font;
+        float caretX = textOffset + glyphPositions.get(cursor) - glyphPositions.get(visibleTextStart) + fontOffset;
+        caretX = MathUtils.clamp(caretX, 0f, Math.max(0f, getWidth()));
+        float baseline = getTextY(font, getBackgroundDrawable());
+        ImeWiring.caret(this, caretX, baseline + font.getDescent(), baseline + font.getCapHeight());
+    }
+
+    /** 文字后面给组合中的那一段画一条下划线（每一字的 x 从 glyphPositions 算，同光标）。 */
+    @Override
+    protected void drawText (Batch batch, BitmapFont font, float x, float y) {
+        super.drawText(batch, font, x, y);
+        if (!compose.on() || compose.preedit().isEmpty()) return;
+        int from = MathUtils.clamp(compose.preeditStart(), visibleTextStart, visibleTextEnd);
+        int to = MathUtils.clamp(compose.preeditStart() + compose.preedit().length(), visibleTextStart, visibleTextEnd);
+        if (to <= from) return;
+        float x0 = x + textOffset + glyphPositions.get(from) - glyphPositions.get(visibleTextStart) + fontOffset;
+        float x1 = x + textOffset + glyphPositions.get(to) - glyphPositions.get(visibleTextStart) + fontOffset;
+        // 框里只画得下看得见的那一截
+        float left = x + textOffset, right = left + getWidth();
+        x0 = Math.max(x0, left);
+        x1 = Math.min(x1, right);
+        if (x1 - x0 < 1f) return;
+
+        TextFieldStyle s = getStyle();
+        Color c = isDisabled() && s.disabledFontColor != null ? s.disabledFontColor
+                : hasKeyboardFocus() && s.focusedFontColor != null ? s.focusedFontColor : s.fontColor;
+        float thick = Math.max(1f, font.getCapHeight() / 12f);
+        float uy = y - thick - Math.max(1f, thick);
+        // 存下画笔的颜色，画完还回去
+        float br = batch.getColor().r, bg = batch.getColor().g, bb = batch.getColor().b, ba = batch.getColor().a;
+        batch.setColor(c.r, c.g, c.b, c.a * drawnAlpha);
+        composeLine().draw(batch, x0, uy, x1 - x0, thick);
+        batch.setColor(br, bg, bb, ba);
     }
 }

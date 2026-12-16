@@ -19,12 +19,14 @@ import com.badlogic.gdx.scenes.scene2d.ui.TextField.TextFieldFilter;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 
 /**
- * web 端输入框中文输入兜底（方案 0）。
+ * web 端输入框的<b>兜底</b>（方案 0，2026-07-21；2026-12-17 起只是兜底）。
  *
- * <p>libGDX web 后端（gdx-teavm）的 canvas TextField 收不到 IME 组字事件，中文输不进去
- *（见 {@code docs/} 的输入 IME 分析）。这里在 web 端点 TextField 时弹
- * {@code Gdx.input.getTextInput} 模态框——里面是真 HTML {@code <input>}，浏览器原生 IME、
- * 候选窗、移动端虚拟键盘全都正常。</p>
+ * <p>libGDX web 后端（gdx-teavm）的 canvas TextField 收不到 IME 组字事件，中文输不进去。这里在 web 端点 TextField 时弹
+ * {@code Gdx.input.getTextInput} 模态框——里面是真 HTML {@code <input>}，浏览器原生 IME、候选窗、移动端虚拟键盘全都正常。</p>
+ *
+ * <p><b>2026-12-17 起先看有没有登记输入法桥</b>（{@link BsIme}）：登记了能用的（bs-ui 自己的网页启动器登记 {@code BsJsImeBridge}：
+ * 隐藏的 textarea 顶替 canvas 当输入法目标，组合中的拼音原位显示在文字框里），文字框走原地组合、不弹窗；
+ * <b>没登记</b>的工程（拷了旧启动器的）才走这个弹窗——老行为不丢。设计见 {@code docs/web-ime.md}。</p>
  *
  * <p><b>只影响 web</b>：仅当 {@code Gdx.app.getType() == WebGL} 才触发；桌面/其它平台 clicked()
  * 直接 return，libGDX 原生内联输入完全不变（只是多一个空跑的 ClickListener）。</p>

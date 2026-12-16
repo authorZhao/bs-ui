@@ -49,7 +49,7 @@
 ### 🖥️ 平台与 Native 支持
 
 - **桌面** 🪟🐧：LWJGL3（Windows / Linux）
-- **Web** 🌐：TeaVM（HTML5 / WebAssembly，浏览器直接跑）
+- **Web** 🌐：TeaVM（HTML5 / WebAssembly，浏览器直接跑）；文字框里能输中文——隐藏的 textarea 当输入法目标，拼音带下划线显示、候选窗跟着光标（0.4.17 起，见 [docs/web-ime.md](./docs/web-ime.md)）
 - 🧪 **GraalVM Native Image**：`native-image` 编译成原生可执行文件（exe / elf），秒级启动、免装 JRE
 - 🧪 **HTML → 单文件原生程序**：借助 web-dev 库把 Web 版产物连同 HTML 一起打进一个 `exe` / `elf`，分发即双击运行
 
