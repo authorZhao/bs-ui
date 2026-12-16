@@ -44,6 +44,17 @@ tasks.matching { it.name in ["buildRelease", "buildDebug", "runRelease", "runDeb
 // runXxx 起 Jetty 的端口：-PjettyPort=8099 换（默认 8080）
 def jettyPort = project.findProperty('jettyPort') ?: 8080
 
+// ---------------------------------------------------------------------------
+// 演示哪个应用（2026-12-17）：-Pdemo=skin（缺省）| winsettings | codeskin。网页字体版、发布版、老的 TTF 版都认（codeskin 没有 TTF 版）。
+//   skin        = BsSkinApp       皮肤 / 主题演示（1280×800，入口 BsWebFontLauncher）
+//   winsettings = WinSettingsApp  Windows 设置复刻（1100×720，入口 WinSettingsWebFontLauncher）
+//   codeskin    = CodeSkinDemoApp 「用代码建皮肤」的最小示例，登录表单（720×520，入口 CodeSkinWebFontLauncher；docs/custom-skin-from-code.md）
+// 要长期换：改下一行的默认值；临时换：命令行加 -Pdemo=winsettings。
+// 发布包里带什么资源跟着它走（见下面 packResources 上头的清单）。产物共用 teavm/build/dist/webapp：出了哪个就是哪个，换演示要重新出。
+// ---------------------------------------------------------------------------
+def demo = (project.findProperty('demo') ?: 'skin').toString()
+tasks.withType(JavaExec).configureEach { systemProperty 'bs.demo', demo }
+
 tasks.register("runRelease", JavaExec) {
   description = "Run the TeaVM application hosted via a local Jetty server at http://localhost:8080/"
   group("application")
@@ -82,8 +93,8 @@ tasks.register("buildDebug", JavaExec) {
 }
 
 // ---- 网页字体版（2026-12-16）：不带字体文件、不带 freetype.js，字由浏览器画（docs/web-fonts.md）----
-// 入口是 BsWebFontLauncher：登记 BsJsGlyphRasterizer，皮肤用 BsCodeSkin.build(主题) 不给字体。
-// 和上头几个任务共用 build/dist（转译前都会清），要哪个版就跑哪个任务。
+// 入口按 demo 选（皮肤 / 主题演示是 BsWebFontLauncher，Windows 设置是 WinSettingsWebFontLauncher，最小示例是 CodeSkinWebFontLauncher）：
+// 登记 BsJsGlyphRasterizer，皮肤里的字体走浏览器字体。和上头几个任务共用 build/dist（转译前都会清），要哪个版就跑哪个任务。
 tasks.register("runWebFont", JavaExec) {
   description = "Run the web-font TeaVM application (no font files, no freetype.js) via local Jetty"
   group("application")
@@ -146,31 +157,67 @@ build.dependsOn buildRelease
 
 // ============================================================================
 // 发布版 Web：网页字体 + 资源只留一个 pak + 加密 wasm（2026-12-17，照 java-decompile / cube-rubik 的做法）
-//   ./gradlew :teavm:releasePak                 = packResources（词表打成 assets.pak）→ TeaVMBuilder pak 模式
-//                                                 （入口 BsWebFontLauncher：字由浏览器画；assets/ 下只带 assets.pak 和启动图；
+//   ./gradlew :teavm:releasePak                         = packResources（词表 + 这个演示要带的图打成 assets.pak）→ TeaVMBuilder pak 模式
+//                                                 （入口按 demo 选，字由浏览器画；assets/ 下只带 assets.pak 和启动图；
 //                                                 转译完把 libGDX 自带的 classpath 资源折进 pak）→ encryptWasm
-//   ./gradlew :teavm:releasePak -PwasmCrypt=off   不加密 wasm（本地排查用）
-// 产物 teavm/build/dist/webapp/，放到服务器上就是一堆静态文件。
-// 演示用不上的资源都不带：皮肤（TTF 和烘焙的皮肤文件）、emoji / 图标图集、根 assets 目录、bs/test/img。
+//   ./gradlew :teavm:releasePak -Pdemo=winsettings   Windows 设置那个演示（约 6.9 MB；-PdemoEmoji=off 不带彩色 emoji 图集 → 约 1.7 MB，但图标大半没了）
+//   ./gradlew :teavm:releasePak -Pdemo=codeskin      「用代码建皮肤」那个最小示例（约 1.1 MB，资源只有词表）
+//   ./gradlew :teavm:releasePak -PwasmCrypt=off      不加密 wasm（本地排查用）
+// 产物 teavm/build/dist/webapp/，放到服务器上就是一堆静态文件。皮肤 / 主题演示约 4.9 MB（演示台把 90 多个组件全用上了，wasm 就 3.3 MB），
+// Windows 设置约 6.9 MB（彩色 emoji 图集 5.2 MB）。
+// 皮肤（TTF 和烘焙的皮肤文件）不带；图集、样例图按演示挑，清单在 packResources 上头。
 // 浏览器里 loader.js 先于 runtime 执行，拦截 WebAssembly.compile/compileStreaming/instantiate/instantiateStreaming，
 // 非 wasm magic 就内存解密再真编译；编译选项（builtins: js-string）原样转发。
 // key / salt 两边同步改：teavm/web/loader.js ↔ bs-res 的 PakKeys.java / WasmEncrypter.java
 // ============================================================================
 def pakDir = file("${buildDir}/pak")
 def pakFile = file("${pakDir}/assets.pak")
+// 每个演示除了词表（core 通用翻译包 + 演示的业务翻译包，哪个演示都带）还要带什么：目录 → pak 里的路径前缀。
+// 不要哪样删哪行；新加一个演示在这儿添一段。
+//   skin：bootstrap-icons 图集（atlas 3 页，约 1.1 MB）——按钮 / 菜单 / 对话框上的图标、图标墙都从它来；
+//         样例图 3 张（约 0.3 MB）——卡片 / 轮播 / 头像那些演示用的，assets/bs/test/img 里只挑代码里用到的 3 张（stageDemoAssets 先拷出来）
+//   winsettings：彩色 emoji 图集（5 页，约 5.5 MB）+ 头像图集（约 80 KB）——左导航的图标、列表里的图标和顶上的头像。
+//         -PdemoEmoji=off 不带（整个包从约 6.9 MB 降到约 1.7 MB）：功能不受影响，但图标大半没了（文字 emoji 网页字体画不出来）、
+//         头像退成纯色圆——省流量测功能用的，拿去展示别关
+def coreI18nDir = project(':core').file('src/main/resources/cn/pingyuanren/bs/i18n')
+def demoI18nDir = project(':demo').file('src/main/resources/cn/pingyuanren/bs/demo/i18n')
+def iconsDir = project(':assets-icons').file('src/main/resources/cn/pingyuanren/bs/ui/icons')
+def emojiDir = project(':assets-emoji').file('src/main/resources/cn/pingyuanren/bs/ui/emoji')
+def stageDir = file("${buildDir}/pak-stage")
+def withEmoji = project.findProperty('demoEmoji') != 'off'
+def demoPakDirs = demo == 'skin' ? [
+        [iconsDir, 'cn/pingyuanren/bs/ui/icons'],
+        [file("${stageDir}/bs/test/img"), 'bs/test/img']]
+        : (demo == 'winsettings' && withEmoji) ? [[emojiDir, 'cn/pingyuanren/bs/ui/emoji']] : []
+tasks.register("stageDemoAssets", Sync) {
+  group = 'build'
+  description = '把演示要带的零散文件拷到 build/pak-stage（PakPacker 只收目录）'
+  into stageDir
+  if (demo == 'skin') {
+    // BsDataModules / BsFormModules / BsWaveModules 里 BsModal.drawableFromPath 用到的那三个路径
+    from(rootProject.file('assets/bs/test/img')) {
+      include '20251110013443.png', '20251109230728.png', '20251121200555.png'
+      into 'bs/test/img'
+    }
+  }
+}
 tasks.register("packResources", JavaExec) {
   group = 'build'
-  description = '把发布版运行要用的词表打成 assets.pak（core 通用翻译包 + 演示的业务翻译包；libGDX 自带的资源转译完再折进去）'
+  description = '把发布版运行要用的资源打成 assets.pak（词表 + 这个演示要带的图；libGDX 自带的资源转译完再折进去）'
   dependsOn ':bs-res:classes'
+  dependsOn stageDemoAssets
   classpath = project(':bs-res').sourceSets.main.runtimeClasspath
   mainClass = 'cn.pingyuanren.bs.res.PakPacker'
-  // 只收词表：字由浏览器画（不带 TTF 和皮肤），emoji / 图标图集这个演示用不上。
-  // gdx-teavm 把 assets.pak 预加载进来，运行时 PakBootstrap 经 internal("assets.pak") 读
+  // 字由浏览器画（不带 TTF 和皮肤）。gdx-teavm 把 assets.pak 预加载进来，运行时 PakBootstrap 经 internal("assets.pak") 读。
+  // <目录, pak 里的前缀> 成对给：词表之外按 demo 挑（见上头 demoPakDirs）
   args = [pakFile.absolutePath,
-          project(':core').file('src/main/resources/cn/pingyuanren/bs/i18n').absolutePath, 'cn/pingyuanren/bs/i18n',
-          project(':demo').file('src/main/resources/cn/pingyuanren/bs/demo/i18n').absolutePath, 'cn/pingyuanren/bs/demo/i18n']
-  inputs.dir project(':core').file('src/main/resources/cn/pingyuanren/bs/i18n')
-  inputs.dir project(':demo').file('src/main/resources/cn/pingyuanren/bs/demo/i18n')
+          coreI18nDir.absolutePath, 'cn/pingyuanren/bs/i18n',
+          demoI18nDir.absolutePath, 'cn/pingyuanren/bs/demo/i18n'] + demoPakDirs.flatten()
+  inputs.property('demo', demo)
+  inputs.property('demoEmoji', withEmoji)
+  inputs.dir coreI18nDir
+  inputs.dir demoI18nDir
+  demoPakDirs.each { inputs.dir it[0] }
   outputs.file pakFile
   doFirst { pakFile.getParentFile().mkdirs() }
 }

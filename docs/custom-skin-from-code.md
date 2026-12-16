@@ -42,7 +42,7 @@ gdx-md 是这么做的，bs-ui 自己的 `BsControlsLauncher` / `BsSkinLauncher`
 # 用系统里的字体（本地的），不用 bs-ui 自带的那份
 ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.CodeSkinLauncher -Ddemo.font=C:/Windows/Fonts/msyh.ttc
 
-# 不给字体、连字体文件都不读（系统字体，Java2D 画）；网页上同一个应用换成浏览器字体：./gradlew :teavm:buildWebFont
+# 不给字体、连字体文件都不读（系统字体，Java2D 画）；网页上同一个应用换成浏览器字体：./gradlew :teavm:buildWebFont -Pdemo=codeskin
 ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher
 ```
 
@@ -84,6 +84,9 @@ import java.util.Map;
  * <p>增量字体（{@link BsFonts#incremental}）：启动只烘焙缺省字符集（ASCII 加几个常用的），汉字这些头一回画到才生成——
  * 所以不用给字符表，启动也不慢。generator 跟着字体走，{@code font.dispose()} 的时候才放。</p>
  *
+ * <p>网页字体版上（Web 启动器登记了平台光栅器：字由浏览器画，不带字体文件和 freetype.js）{@code ttf} 给不给都走平台字体，
+ * 所以用这个类的演示应用在 {@code :teavm:buildWebFont} / {@code :teavm:releasePak} 里不用改，见 {@link #font}。</p>
+ *
  * @author authorZhao
  * @since 2026-12-16
  */
@@ -119,9 +122,15 @@ public final class MySkin extends Skin {
         return skin;
     }
 
-    /** 某个字号的增量字体：第一次要的时候才从 TTF 生成，以后都给同一份。 */
+    /**
+     * 某个字号的字体：第一次要的时候才生成，以后都给同一份。给了 TTF 就从它增量生成；<b>不给</b>（null），或者启动器登记了
+     * 平台光栅器（{@link BsFonts#platformRasterizer()}：网页字体版，字由浏览器画，包里不带字体文件和 freetype.js），
+     * 就走平台字体（{@link BsFonts#platformFonts()}）——这时候给了 TTF 也不用，所以演示应用在网页字体版上不用改。
+     */
     public static BitmapFont font(FileHandle ttf, int size) {
-        return FONTS.computeIfAbsent(ttf.path() + ":" + size, key -> BsFonts.incremental(ttf, size));
+        boolean platform = ttf == null || BsFonts.platformRasterizer() != null;
+        return FONTS.computeIfAbsent((platform ? "platform" : ttf.path()) + ":" + size,
+                key -> platform ? BsFonts.platformFonts().font(size) : BsFonts.incremental(ttf, size));
     }
 
     /**
@@ -152,11 +161,11 @@ public final class MySkin extends Skin {
         super.dispose();
     }
 
-    /** 放掉全部字体（应用退出、皮肤都放完了以后调）。 */
+    /** 放掉全部字体（应用退出、皮肤都放完了以后调）。平台字体（光栅字体）连它打包字形的那几页位图一起放。 */
     public static void disposeFonts() {
         for (BitmapFont font : FONTS.values()) {
             try {
-                font.dispose();
+                BsFonts.dispose(font);
             } catch (Throwable ignored) {
             }
         }
@@ -202,7 +211,7 @@ import com.badlogic.gdx.utils.viewport.ScreenViewport;
  * <p>三样东西，缺一不可：</p>
  * <ol>
  *   <li><b>字体</b>：给一份 TTF 就从它按需增量生成（随包带的、系统里的都行，<b>不用给字符表</b>）；<b>不给</b>就用平台字体
- *       ——网页上是浏览器字体（{@code ./gradlew :teavm:buildWebFont}），桌面上是 bs-ui 自带的那份、或者启动器登记的光栅器
+ *       ——网页上是浏览器字体（{@code ./gradlew :teavm:buildWebFont -Pdemo=codeskin}），桌面上是 bs-ui 自带的那份、或者启动器登记的光栅器
  *       （{@code AwtFontLauncher}）。窗口第二行写着实际用的是哪个。</li>
  *   <li><b>皮肤</b>：{@link BsCodeSkin#build}——字体放进皮肤，再让 {@code BsSkinFactory.augmentWithBsStyles} 把组件样式程序化生成出来。
  *       不调 {@code BsUI.init()}，不加载烘焙好的皮肤文件。</li>
@@ -211,7 +220,8 @@ import com.badlogic.gdx.utils.viewport.ScreenViewport;
  *
  * <p>启动：桌面 {@code ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.CodeSkinLauncher}（缺省不给字体，退到 bs-ui 自带的 TTF；
  * 用系统里的字体：加 {@code -Ddemo.font=C:/Windows/Fonts/msyh.ttc}）；不给字体、连字体文件都不读：
- * {@code -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher}；网页（浏览器字体、不带字体文件）：{@code ./gradlew :teavm:buildWebFont}。
+ * {@code -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher}；网页（浏览器字体、不带字体文件）：{@code ./gradlew :teavm:buildWebFont -Pdemo=codeskin}
+ * （网页包缺省跑的是皮肤 / 主题演示，{@code -Pdemo=codeskin} 才是这个最小示例）。
  * 完整讲解见 {@code docs/custom-skin-from-code.md}、{@code docs/web-fonts.md}。</p>
  *
  * @author authorZhao

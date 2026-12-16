@@ -180,8 +180,9 @@ cd bs-ui
 
 # 不给字体、连字体文件都不读（系统字体）；网页上同一个应用用浏览器字体、不带字体文件
 ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher
-./gradlew :teavm:buildWebFont     # 产物在 teavm/build/dist/webapp（约 8.8 MB，其中 6.7 MB 是演示没用到的 emoji / 图标图集）
-./gradlew :teavm:releasePak       # 放到服务器上的发布包（约 1.1 MB）：浏览器字体、资源全在一个加密的 assets.pak 里、app.wasm 加密；
+./gradlew :teavm:buildWebFont     # 产物在 teavm/build/dist/webapp（散装，约 9～11 MB：仓库里的图集、样例图全拷上了）
+./gradlew :teavm:releasePak       # 放到服务器上的发布包（约 4.9 MB）：浏览器字体、资源全在一个加密的 assets.pak 里、app.wasm 加密；
+                                  #   缺省跑皮肤 / 主题演示，-Pdemo=winsettings 换成 Windows 设置，-Pdemo=codeskin 是「用代码建皮肤」的最小示例；
                                   #   见 docs/web-fonts.md
 ```
 

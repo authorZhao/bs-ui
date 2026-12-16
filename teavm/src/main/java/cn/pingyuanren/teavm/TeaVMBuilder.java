@@ -22,7 +22,6 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 
-import cn.pingyuanren.bs.demo.BsControlsTestScreen;
 import cn.pingyuanren.bs.res.ChaCha20Cipher;
 import cn.pingyuanren.bs.res.FileResourcePack;
 import cn.pingyuanren.bs.res.PakKeys;
@@ -51,12 +50,15 @@ import org.teavm.vm.TeaVMOptimizationLevel;
  *       入口 {@link BsWebFontLauncher}，字由浏览器画（{@code BsJsGlyphRasterizer}）——不带 freetype.js，也不带皮肤目录
  *       （TTF 和烘焙的皮肤文件都用不着，几十 MB）。见 {@code docs/web-fonts.md}。资源散装，开发用。</li>
  *   <li><b>发布版</b>（参数 {@code pak}；{@code :teavm:releasePak}，2026-12-17，照 java-decompile / cube-rubik 的做法）：
- *       同样是网页字体版，但运行要用的资源全在一个 {@code assets/assets.pak} 里（词表 + libGDX 自带的 classpath 资源），
+ *       同样是网页字体版，但运行要用的资源全在一个 {@code assets/assets.pak} 里（词表 + 这个演示要用的图 + libGDX 自带的 classpath 资源），
  *       {@code assets/} 下只有它和启动图；{@code app.wasm} 随后由 {@code :teavm:encryptWasm} 加密（gradle 那边接的）。
  *       libGDX 自带的那部分不让 gdx-teavm 再拷成散文件、也不进预加载清单（{@link PakWebBackend}），转译完折进 pak
  *       （{@link #foldGdxIntoPak}），运行时 {@code Gdx.files.classpath(...)} 由 {@code PakFiles} 从 pak 里给。</li>
  * </ul>
  * 另有 {@code serve <目录>}（{@code :teavm:serve}）：只起 Jetty 看一份现成的 webapp 目录，不转译、不出包。
+ *
+ * <p><b>演示哪个应用</b>（2026-12-17）：gradle {@code -Pdemo=skin|winsettings}（缺省 {@code skin}，经 {@code -Dbs.demo} 传进来），见 {@link Demo}。
+ * 三样产物都认。</p>
  *
  * @author authorZhao
  */
@@ -78,6 +80,56 @@ public class TeaVMBuilder {
 
     /** 发布版 pak 重新写出来用的 salt（16 字节，固定的）：libGDX 的资源折进去以后整个 pak 重写一遍，固定 salt → 资源不变 pak 字节就不变。 */
     private static final byte[] PAK_SALT = "bs-ui-web-pak-v1".getBytes(StandardCharsets.US_ASCII);
+
+    /**
+     * 演示哪个应用（gradle {@code -Pdemo=…} → {@code -Dbs.demo=…}，缺省 {@code skin}）。TeaVM 不认反射，演示哪个应用只能靠
+     * "入口类是哪一个"来选——每种字体来源（网页字体 / TTF）各有一个入口类，没选中的那个应用不会进 wasm。
+     * 加一个演示：写入口类（十几行，照 {@link BsWebFontLauncher}；要 TTF 版的再写一个），这儿添一行，
+     * 再在 teavm/build.gradle 的 packResources 上头写上它要带什么资源。
+     */
+    private enum Demo {
+        /** 皮肤 / 主题演示（{@code BsSkinApp}，和桌面 {@code BsSkinLauncher} 同一个应用）。TTF 版的页面标题沿用老的 {@code bs-demo}。 */
+        SKIN("skin", "bs-ui", "bs-demo", BsWebFontLauncher.WIN_W, BsWebFontLauncher.WIN_H,
+                BsWebFontLauncher.class.getName(), TeaVMLauncher.class.getName()),
+        /** Windows 设置复刻（{@code WinSettingsApp}，和桌面 {@code WinSettingsLauncher} 同一个应用）。 */
+        WINSETTINGS("winsettings", "Windows 设置 (bs-ui)", "Windows 设置 (bs-ui)",
+                WinSettingsWebFontLauncher.WIN_W, WinSettingsWebFontLauncher.WIN_H,
+                WinSettingsWebFontLauncher.class.getName(), WinSettingsTtfLauncher.class.getName()),
+        /** 「用代码建皮肤」那个最小示例（{@code CodeSkinDemoApp}，登录表单）。只有网页字体版——它演示的就是不带字体。 */
+        CODESKIN("codeskin", "bs-ui code skin", null, CodeSkinWebFontLauncher.WIN_W, CodeSkinWebFontLauncher.WIN_H,
+                CodeSkinWebFontLauncher.class.getName(), null);
+
+        final String key;
+        /** 网页字体版 / 发布版的页面标题。 */
+        final String title;
+        /** 老的 TTF 版的页面标题；null = 这个演示没有 TTF 版。 */
+        final String ttfTitle;
+        final int width, height;
+        final String webFontMain;
+        /** 老的 TTF 版的入口类；null = 这个演示没有 TTF 版。 */
+        final String ttfMain;
+
+        Demo(String key, String title, String ttfTitle, int width, int height, String webFontMain, String ttfMain) {
+            this.key = key;
+            this.title = title;
+            this.ttfTitle = ttfTitle;
+            this.width = width;
+            this.height = height;
+            this.webFontMain = webFontMain;
+            this.ttfMain = ttfMain;
+        }
+
+        static Demo of(String key) {
+            for (Demo d : values()) {
+                if (d.key.equals(key)) return d;
+            }
+            StringBuilder keys = new StringBuilder();
+            for (Demo d : values()) {
+                keys.append(keys.length() == 0 ? "" : " / ").append(d.key);
+            }
+            throw new IllegalArgumentException("不认识的演示：" + key + "（-Pdemo= 后面可以写 " + keys + "）");
+        }
+    }
 
     public static void main(String[] args) throws Exception {
 
@@ -109,11 +161,15 @@ public class TeaVMBuilder {
             return;
         }
         webFont = webFont || pak;             // 发布版也是网页字体（不带 freetype.js、不带皮肤目录）
+        Demo demo = Demo.of(System.getProperty("bs.demo", Demo.SKIN.key));
+        if (!webFont && demo.ttfMain == null) {
+            throw new IllegalArgumentException("演示 " + demo.key + " 只有网页字体版（它演示的就是不带字体）：用 :teavm:buildWebFont / :teavm:releasePak");
+        }
 
         WebBackend webBackend = (pak ? new PakWebBackend() : new WebBackend())
-                .setHtmlWidth(webFont ? BsWebFontLauncher.WIN_W : BsControlsTestScreen.WIN_W) /* 与桌面演示窗口一致 */
-                .setHtmlHeight(webFont ? BsWebFontLauncher.WIN_H : BsControlsTestScreen.WIN_H)
-                .setHtmlTitle(pak ? "bs-ui" : webFont ? "bs-ui web fonts" : "bs-demo")
+                .setHtmlWidth(demo.width) /* 与桌面演示窗口一致 */
+                .setHtmlHeight(demo.height)
+                .setHtmlTitle(!webFont ? demo.ttfTitle : pak ? demo.title : demo.title + " web fonts")
                 .setWebAssembly(true) /* WASM 输出 */
                 .setStartJettyAfterBuild(startJetty)
                 .setJettyPort(Integer.getInteger("teavm.jettyPort", 8080));
@@ -132,7 +188,7 @@ public class TeaVMBuilder {
         builder
                 .setMaxHeapSize(1024 * 1024 * 1024)
                 .setOptimizationLevel(debug ? TeaVMOptimizationLevel.SIMPLE : TeaVMOptimizationLevel.ADVANCED)
-                .setMainClass(webFont ? BsWebFontLauncher.class.getName() : TeaVMLauncher.class.getName())
+                .setMainClass(webFont ? demo.webFontMain : demo.ttfMain)
                 .setObfuscated(!debug)
                 .setDebugInformationGenerated(debug)
                 .setSourceMapsFileGenerated(debug)
@@ -153,17 +209,18 @@ public class TeaVMBuilder {
             text = text.replace(marker, "<script>window.__bsLogLevel = \"debug\";</script>\n        " + marker);
             Files.writeString(html.toPath(), text, StandardCharsets.UTF_8);
         }
-        System.out.println("[teavm] 转译完成（" + (pak ? "发布版：资源只在 assets.pak 里" : webFont ? "网页字体版，资源散装" : "TTF 版，资源散装")
+        System.out.println("[teavm] 转译完成（演示 " + demo.key + "，"
+                + (pak ? "发布版：资源只在 assets.pak 里" : webFont ? "网页字体版，资源散装" : "TTF 版，资源散装")
                 + "）：" + Paths.get("build/dist/webapp").toAbsolutePath());
     }
 
     private static List<AssetFileHandle> getAssetFileHandles(boolean pak) {
         var list = new ArrayList<AssetFileHandle>();
         if (pak) {
-            // 发布版：只带加密的资源包（releasePak 任务的 packResources 产出：词表；libGDX 自带的资源转译完折进去）。
-            // 运行时由 PakBootstrap（BsWebFontLauncher 里挂的）加载；路径经 -Dbs.pak.file 传进来。这儿把它当成一个普通资源
+            // 发布版：只带加密的资源包（releasePak 任务的 packResources 产出：词表 + 这个演示要用的图；libGDX 自带的资源转译完折进去）。
+            // 运行时由 PakBootstrap 加载（演示应用自己 create() 的头一行调）；路径经 -Dbs.pak.file 传进来。这儿把它当成一个普通资源
             // 交给 gdx-teavm：它自己拷进成品的 assets 目录，并编进随 app.wasm 走的资源清单，启动时预加载。
-            // 根 assets 目录、bs/test/img、icons / emoji / 皮肤这些演示用不上的都不带
+            // 皮肤（TTF 和烘焙的皮肤文件）和演示用不上的图集都不带——哪些用得上见 gradle 的 packResources
             String pakPath = System.getProperty("bs.pak.file");
             if (pakPath == null || pakPath.isBlank()) {
                 throw new IllegalStateException("pak 模式要 -Dbs.pak.file=<assets.pak 的路径>（releasePak 任务会传）");

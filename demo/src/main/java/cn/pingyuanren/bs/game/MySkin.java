@@ -42,6 +42,9 @@ import java.util.Map;
  * <p>增量字体（{@link BsFonts#incremental}）：启动只烘焙缺省字符集（ASCII 加几个常用的），汉字这些头一回画到才生成——
  * 所以不用给字符表，启动也不慢。generator 跟着字体走，{@code font.dispose()} 的时候才放。</p>
  *
+ * <p>网页字体版上（Web 启动器登记了平台光栅器：字由浏览器画，不带字体文件和 freetype.js）{@code ttf} 给不给都走平台字体，
+ * 所以用这个类的演示应用在 {@code :teavm:buildWebFont} / {@code :teavm:releasePak} 里不用改，见 {@link #font}。</p>
+ *
  * @author authorZhao
  * @since 2026-12-16
  */
@@ -77,9 +80,15 @@ public final class MySkin extends Skin {
         return skin;
     }
 
-    /** 某个字号的增量字体：第一次要的时候才从 TTF 生成，以后都给同一份。 */
+    /**
+     * 某个字号的字体：第一次要的时候才生成，以后都给同一份。给了 TTF 就从它增量生成；<b>不给</b>（null），或者启动器登记了
+     * 平台光栅器（{@link BsFonts#platformRasterizer()}：网页字体版，字由浏览器画，包里不带字体文件和 freetype.js），
+     * 就走平台字体（{@link BsFonts#platformFonts()}）——这时候给了 TTF 也不用，所以演示应用在网页字体版上不用改。
+     */
     public static BitmapFont font(FileHandle ttf, int size) {
-        return FONTS.computeIfAbsent(ttf.path() + ":" + size, key -> BsFonts.incremental(ttf, size));
+        boolean platform = ttf == null || BsFonts.platformRasterizer() != null;
+        return FONTS.computeIfAbsent((platform ? "platform" : ttf.path()) + ":" + size,
+                key -> platform ? BsFonts.platformFonts().font(size) : BsFonts.incremental(ttf, size));
     }
 
     /**
@@ -110,11 +119,11 @@ public final class MySkin extends Skin {
         super.dispose();
     }
 
-    /** 放掉全部字体（应用退出、皮肤都放完了以后调）。 */
+    /** 放掉全部字体（应用退出、皮肤都放完了以后调）。平台字体（光栅字体）连它打包字形的那几页位图一起放。 */
     public static void disposeFonts() {
         for (BitmapFont font : FONTS.values()) {
             try {
-                font.dispose();
+                BsFonts.dispose(font);
             } catch (Throwable ignored) {
             }
         }

@@ -186,9 +186,11 @@ cd bs-ui
 
 # no font at all, not even a font file (system fonts); the same app on the web uses browser fonts and ships no font files
 ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher
-./gradlew :teavm:buildWebFont     # output in teavm/build/dist/webapp (about 8.8 MB, 6.7 MB of which are emoji / icon atlases the demo does not use)
-./gradlew :teavm:releasePak       # the release package to put on a server (about 1.1 MB): browser fonts, every asset in one
-                                  #   encrypted assets.pak, app.wasm encrypted; see docs/web-fonts-en.md
+./gradlew :teavm:buildWebFont     # output in teavm/build/dist/webapp (unpacked, about 9-11 MB: every atlas and sample image in the repo is copied)
+./gradlew :teavm:releasePak       # the release package to put on a server (about 4.9 MB): browser fonts, every asset in one
+                                  #   encrypted assets.pak, app.wasm encrypted; runs the skin / theme demo by default,
+                                  #   -Pdemo=winsettings for the Windows Settings demo, -Pdemo=codeskin for the minimal
+                                  #   "build the skin in code" example; see docs/web-fonts-en.md
 ```
 
 **Option 2: download a prebuilt package (GitHub Releases)** 📥

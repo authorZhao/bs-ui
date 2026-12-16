@@ -39,8 +39,15 @@ bs-ui's own web demo, measured on one development machine (2026-12-16, bytes of 
 - Of the remaining 8.8 MB on the right, 6.7 MB are the emoji and icon atlases — the demo UI does not use them; `TeaVMBuilder` just copies them.
   In your own project leave them out if you don't need them and the build is **2.1 MB**
   (wasm 0.75 + the two scripts 0.23 + the startup logo, translation bundles and other small bits).
-- The **release package** (`:teavm:releasePak`, since 2026-12-17) only takes what is used: **about 1.1 MB** — wasm 0.78 (encrypted) + the two scripts 0.23
-  + `assets.pak` 0.06 + startup logo, page and `loader.js`.
+- The **release package** (`:teavm:releasePak`, since 2026-12-17) only takes what is used, and what that is follows the demo (`-Pdemo=`, next section):
+  - **skin / theme demo** (default) about **4.9 MB**: wasm 3.3 (encrypted — the playground uses all 90+ components) + icon atlas 1.12 + 3 sample images 0.32
+    + the two scripts 0.23 + translation bundles and other small bits;
+  - **Windows Settings** (`-Pdemo=winsettings`) about **6.9 MB**, 5.2 MB of which is the colour emoji atlas; without it (`-PdemoEmoji=off`) about 1.7 MB, but most icons are gone;
+  - the **minimal "build the skin in code" example** (`-Pdemo=codeskin`, a login form) about **1.1 MB** — wasm 0.78 + the two scripts 0.23 + `assets.pak` 0.06
+    + startup logo, page and `loader.js`.
+- The right-hand column of the table above (8.8 MB, unpacked) was measured on 2026-12-16 with the minimal example as the app. The unpacked build copies every atlas
+  and sample image in the repository (about 7.8 MB), so it does not get small whichever demo is picked: Windows Settings 9.5 MB (measured), the skin demo about
+  11.4 MB (added up from file sizes, not a separate run). Use the release package to get small.
 
 ## How to use it: three steps
 
@@ -61,19 +68,38 @@ webBackend.setScriptFilter(file -> !file.endsWith("freetype.js"));    // and do 
 
 Demo: `./gradlew :teavm:buildWebFont` (output in `teavm/build/dist/webapp`), `./gradlew :teavm:runWebFont` starts Jetty to look while you change things
 (`-PjettyPort=8099` picks another port); the debug variants with source maps are `buildWebFontDebug` / `runWebFontDebug`.
-The entry point is `BsWebFontLauncher` in the `teavm` module; the app is the same `CodeSkinDemoApp` as the desktop demo.
+
+**Which demo runs** (2026-12-17): picked with `-Pdemo=`, default `skin`.
+
+| `-Pdemo=` | App (the same one as on the desktop) | Window | Entry point (`teavm` module) |
+|---|---|---|---|
+| `skin` (default) | `BsSkinApp`: skin / theme playground | 1280×800 | `BsWebFontLauncher` |
+| `winsettings` | `WinSettingsApp`: the Windows Settings clone | 1100×720 | `WinSettingsWebFontLauncher` |
+| `codeskin` | `CodeSkinDemoApp`: the minimal "build the skin in code" example, a login form ([custom-skin-from-code-en.md](./custom-skin-from-code-en.md)) | 720×520 | `CodeSkinWebFontLauncher` |
+
+To switch for good, change the default on the `demo` line in `teavm/build.gradle`. The three entry points are a dozen lines each and share `WebLaunch`;
+another project that does not want TTFs copies `BsWebFontLauncher`, `WebLaunch` and `BsJsGlyphRasterizer` as its template.
+In the demos `MySkin.build(theme, ttf)` uses the platform fonts on a web-font build (`MySkin.font`: with a platform rasterizer registered it never touches the TTF),
+so none of the demo apps had to change.
 
 **Release package for a server** (2026-12-17, done the way java-decompile / cube-rubik do it):
 
 ```bash
-./gradlew :teavm:releasePak                  # → teavm/build/dist/webapp, about 1.1 MB:
-                                            #   every asset is in one encrypted assets.pak (translation bundles + libGDX's own shaders
-                                            #   and default font, 13 entries, 61 KB); what the demo does not use is left out
-                                            #   (skins, emoji / icon atlases, the root assets directory);
-                                            #   app.wasm is encrypted as a whole and loader.js in the page decrypts it before compiling
-./gradlew :teavm:releasePak -PwasmCrypt=off  # no wasm encryption (troubleshooting)
-./gradlew :teavm:serve -Pdir=<dir>          # host an existing webapp directory with Jetty, no rebuild
+./gradlew :teavm:releasePak                      # → teavm/build/dist/webapp, the skin / theme demo by default, about 4.9 MB:
+                                                #   every asset is in one encrypted assets.pak (translation bundles + icon atlas + 3 sample images
+                                                #   + libGDX's own shaders and default font, 20 entries, 1.3 MB); skins (the TTF and the baked
+                                                #   bitmap fonts) are left out; app.wasm is encrypted as a whole and loader.js in the page decrypts it
+                                                #   before compiling
+./gradlew :teavm:releasePak -Pdemo=winsettings   # Windows Settings, about 6.9 MB (5.2 MB of it the colour emoji atlas;
+                                                #   add -PdemoEmoji=off to leave it out → about 1.7 MB, but most of the icons in the sidebar
+                                                #   and the lists are gone)
+./gradlew :teavm:releasePak -Pdemo=codeskin      # the minimal example, about 1.1 MB (translation bundles only)
+./gradlew :teavm:releasePak -PwasmCrypt=off      # no wasm encryption (troubleshooting)
+./gradlew :teavm:serve -Pdir=<dir>               # host an existing webapp directory with Jetty, no rebuild
 ```
+
+The three demos share this one output directory: it holds whichever was built last, so switching the demo means building again (copy a finished one away first).
+What each demo puts into the pak is listed just above `packResources` in `teavm/build.gradle`.
 
 Put on a server it is just static files: `index.html`, `app.wasm`, `loader.js`, `wasm-gc-runtime.min.js`, `scripts/`, `assets/` (the pak + startup logo).
 The page address has to end with `/` or be called `index.html`; `loader.js` must not get lost (without it the wasm cannot be decrypted).
@@ -259,8 +285,9 @@ compile time; it is simply not taken at run time (which is why not loading freet
 - Desktop: the hidden-window self-check passes (`AwtFontLauncher -PrasterProbe`), and all 5 mutations turned it red — not uploading the texture
   (no ink on screen), the rasterizer reporting no glyph (bad sizes), `yoffset` missing the font-top-to-baseline term / with its sign flipped
   (wrong position), and ignoring the rasterizer when no font is given (it fell back to the TTF).
-- Web: the release output of `:teavm:buildWebFont` draws the whole UI in headless Chrome (title, the wrapped description, two text fields, a check box,
-  two buttons, a switch — all in browser fonts; CJK comes from the system fonts). Apart from gdx-teavm's own shutdown below, the console shows no errors.
+- Web: the release output of `:teavm:buildWebFont` (on 2026-12-16 the entry point ran the minimal example `CodeSkinDemoApp`, now `-Pdemo=codeskin`)
+  draws the whole UI in headless Chrome (title, the wrapped description, two text fields, a check box, two buttons, a switch — all in browser fonts;
+  CJK comes from the system fonts). Apart from gdx-teavm's own shutdown below, the console shows no errors.
 - The TTF path: `:teavm:buildRelease` still builds; in the "ignore the rasterizer" mutation run on the desktop the skin was built from the bundled TTF
   and the UI came up as usual.
 
@@ -269,11 +296,22 @@ compile time; it is simply not taken at run time (which is why not loading freet
 - Not seen in a real browser on a real GPU (headless Chrome with software rendering only); sharpness on high-DPI screens and the look on other
   operating systems were not inspected one by one.
 - The `@font-face` route (custom font stack) was not tried; the `serif` family and the bold / italic styles were not looked at on screen.
-- Whether any UI needs the icon / emoji atlases when they are left out (those 6.7 MB) was not tried — the demo UI does not, check your own.
-- The release package `:teavm:releasePak` (checked 2026-12-17): it came up in headless Chrome — the encrypted wasm was decrypted by `loader.js`
-  and compiled (main entered after 1.7 s), `PakBootstrap` mounted the 13 resources from the pak, the login form was drawn.
-  Not tried in a real browser or on a real server; the pak carries no emoji / icon atlases, so what a UI that uses them
-  (`BsIcon.loadEmoji` and friends) looks like in the release package was not tried.
+- Icon / emoji atlases: the skin demo needs the icon atlas and the 3 sample images (without them the icon slots are empty and the cards page shows
+  "image failed to load" according to the code — that case was not tried); Windows Settings needs the colour emoji and head atlases
+  (without them it falls back to text emoji / a plain circle, see below). The release package takes them per demo; the list is just above `packResources`
+  in `teavm/build.gradle`. Check your own UI.
+- The release package `:teavm:releasePak` (checked 2026-12-17, headless Chrome with software rendering): all three demos came up.
+  - Skin / theme demo (default): the encrypted wasm was decrypted by `loader.js` and compiled, `PakBootstrap` mounted the 20 resources from the pak,
+    the first page was drawn; on the "Cards" page the two sample images were read, opening a modal with a title icon loaded the icon atlas
+    (2078 icons) from the pak; after switching to the light theme the UI was rebuilt and the sidebar still took clicks.
+  - Windows Settings (`-Pdemo=winsettings`): the home page and the "System" sub page are fine, colour emoji icons and the avatar were read from the pak.
+    Without the atlases (`-PdemoEmoji=off`) everything still works, but most of the icons in the sidebar and the lists are gone (the web font cannot draw
+    text emoji) and the avatar is a plain circle.
+  - Minimal example (`-Pdemo=codeskin`): as on 2026-12-16, `PakBootstrap` mounted 13 resources and the login form was drawn.
+  - The other two build routes were tried once each: the unpacked `:teavm:buildWebFont -Pdemo=winsettings` and the old TTF route
+    `:teavm:buildRelease -Pdemo=winsettings` (freetype.js draws the glyphs) both came up.
+  Not verified: a real browser, a real server; each of the three packages was only looked at on its first screen and the few pages clicked into,
+  the remaining pages were not gone through one by one.
 - When headless Chrome takes its screenshot and tears the page down it reports a `dereferencing a null pointer`: if the page had not come up yet it is
   gdx-teavm's `WebPreloadApplicationListener.dispose()` (`stage` not built yet — seen in the stack); once the app is up it is its `visibilitychange`
   listener (`pagehide` already nulled `curListener` and then calls `pause()` — inferred from the stack and the event order). Both happen in gdx-teavm's
@@ -288,5 +326,5 @@ compile time; it is simply not taken at run time (which is why not loading freet
 | The web-font build fails at startup with `…/LXGWWenKaiScreen.ttf` not found | Somewhere the code still passes a TTF explicitly (`build(theme, ttf)` / `BsFonts.incremental`) while the skin directory was left out |
 | With an `@font-face` font the first glyphs are not that font | Text was drawn before the font finished loading: `document.fonts.load` first, then start the app |
 | Bold is not bold | The skin's fonts are registered at normal weight; for bold build another one with `forStyle(new BsFontStyle(BsFontStyle.SANS, BsFontStyle.BOLD))` |
-| CJK shows as boxes | The rasterizer was used although `available()` was false; or the character is outside the basic plane (emoji, some rare characters) |
+| CJK shows as boxes | The rasterizer was used although `available()` was false (the system has no CJK font); or the font has no glyph for the character: a missing character in the basic plane is drawn by the browser as a tofu box, and one outside it (emoji, some rare characters) is split by libGDX's text layout into two surrogate chars and skipped as missing (until 2026-12-17 it showed as two "bad character" diamonds) |
 | The headless self-check prints nothing | This module has no slf4j binding, so `log` goes nowhere; the self-check prints with `System.out` |

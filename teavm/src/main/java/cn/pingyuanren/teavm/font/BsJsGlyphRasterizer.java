@@ -139,6 +139,9 @@ public final class BsJsGlyphRasterizer implements BsGlyphRasterizer {
 
     @Override
     public Raster rasterize(int codePoint, int px) {
+        // 增补区的字（emoji 这些）libGDX 排文字的时候是拆成两个代理字符分别来要的（BitmapFontData.getGlyphs 按 char 走），
+        // 半个代理对交给浏览器画出来是"坏字符"小方块——一个 emoji 成了两个菱形。当没字形处理，调用方会跳过（桌面 TTF 没这个字也是跳过）。
+        if (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE) return null;
         JsRaster r = raster0(new String(Character.toChars(codePoint)), px, weight, stack, PAD);
         if (r == null) return null;
         int advance = (int) Math.round(r.advance());

@@ -36,6 +36,9 @@ import lombok.extern.slf4j.Slf4j;
  * 字体从 TTF 按需增量生成（{@link cn.pingyuanren.bs.ui.BsFonts#incremental}，不用字符表），样式由 bs-ui 程序化生成。
  * {@code assets-skin} 里真正用到的只有那份 TTF；下面的 {@code charsPath()} 那几个是给"导出皮肤"的工具用的，启动的时候不读。</p>
  *
+ * <p>网页字体版（{@code :teavm:buildWebFont} / {@code :teavm:releasePak}，启动器 {@code BsWebFontLauncher}）上不带 TTF，
+ * 字体是浏览器画的：{@link MySkin#font} 见平台光栅器登记着就走平台字体，这里不用改。</p>
+ *
  * <p><b>资源生命周期</b>：</p>
  * <ul>
  *  <li>字体：{@link MySkin#font} 的缓存，几套皮肤共用，应用退出才放（{@link MySkin#disposeFonts()}）</li>
@@ -131,7 +134,9 @@ public class BsSkinApp extends Game {
         cn.pingyuanren.bs.res.PakBootstrap.init(); // 资源 pak 加解密（要在读 TTF 之前；无 pak 时自动跳过）
         BsI18n.addBundle("cn/pingyuanren/bs/demo/i18n/");
         BsI18n.init();
-        log.info("BsSkinApp: 代码建皮肤——不加载烘焙好的皮肤文件，字体从 TTF 按需增量生成");
+        // 网页字体版（启动器登记了平台光栅器）字体是平台画的、不走 TTF，见 MySkin.font
+        log.info("BsSkinApp: 代码建皮肤——不加载烘焙好的皮肤文件，字体{}",
+                BsFonts.platformRasterizer() != null ? "走" + BsFonts.platformFonts().name() : "从 TTF 按需增量生成");
         long t0 = System.currentTimeMillis();
 
         // ① 三套主题的皮肤：都是 MySkin.build 代码建的，字体共用 MySkin 里那一份缓存

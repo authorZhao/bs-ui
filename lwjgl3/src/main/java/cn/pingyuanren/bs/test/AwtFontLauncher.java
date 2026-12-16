@@ -32,7 +32,7 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 /**
  * 「不给字体」的桌面入口（2026-12-16）：登记 {@link AwtGlyphRasterizer}，演示应用（{@link CodeSkinDemoApp}）照常
  * {@code BsCodeSkin.build(主题)}——字由系统字体出，不读字体文件、不走 FreeType。网页上同一个应用换成浏览器字体
- * （{@code ./gradlew :teavm:buildWebFont}），应用代码一行不用改。
+ * （{@code ./gradlew :teavm:buildWebFont -Pdemo=codeskin}），应用代码一行不用改。
  *
  * <p>用法（IDEA 里右键 Run；或命令行）：
  * {@code ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher}</p>

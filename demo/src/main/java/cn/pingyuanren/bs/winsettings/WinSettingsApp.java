@@ -28,7 +28,8 @@ import lombok.extern.slf4j.Slf4j;
  * Windows 设置（bs-ui 复刻）入口：代码建皮肤（{@link MySkin}）+ Dark 主题。
  *
  * <p>2026-12-16 起和别的演示一样不加载烘焙皮肤：字体从 TTF 按需增量生成（不用字符表），
- * 不调 {@code BsUI.init()}。</p>
+ * 不调 {@code BsUI.init()}。网页字体版（{@code :teavm:releasePak -Pdemo=winsettings}，启动器 {@code WinSettingsWebFontLauncher}）
+ * 上不带 TTF，字体是浏览器画的（{@link MySkin#font}）；彩色 emoji / 头像图集不在包里的时候退成文字 emoji、纯色圆。</p>
  * @author authorZhao
  * @since 2026-07-16
  */

@@ -36,7 +36,12 @@ bs-ui 自己的网页演示，同一台开发机上量的（2026-12-16，`teavm/
   **干净检出**上按文件加起来左边约 55.7 MB（这个数是加出来的，不是另跑一回量的）。
 - 右边剩的 8.8 MB 里，emoji 和 icons 的图集占 6.7 MB——演示界面并不用它们，是 `TeaVMBuilder` 照单拷的。自己的工程按需带，不带就是 **2.1 MB**
   （wasm 0.75 + 两个脚本 0.23 + 启动图、翻译包这些零头）。
-- **发布包**（`:teavm:releasePak`，2026-12-17 起）只带用得上的：**约 1.1 MB**——wasm 0.78（加密的）+ 两个脚本 0.23 + `assets.pak` 0.06 + 启动图、页面、`loader.js`。
+- **发布包**（`:teavm:releasePak`，2026-12-17 起）只带用得上的，带什么跟着演示走（`-Pdemo=`，见下一节）：
+  - **皮肤 / 主题演示**（缺省）约 **4.9 MB**：wasm 3.3（加密的——演示台把 90 多个组件全用上了）+ 图标集 1.12 + 3 张样例图 0.32 + 两个脚本 0.23 + 词表这些零头；
+  - **Windows 设置**（`-Pdemo=winsettings`）约 **6.9 MB**，其中彩色 emoji 图集 5.2 MB；不带图集（`-PdemoEmoji=off`）约 1.7 MB，但图标大半没了；
+  - **「用代码建皮肤」的最小示例**（`-Pdemo=codeskin`，登录表单）约 **1.1 MB**——wasm 0.78 + 两个脚本 0.23 + `assets.pak` 0.06 + 启动图、页面、`loader.js`。
+- 上面表里右边那列（散装的 8.8 MB）是 12-16 拿最小示例那个应用量的。散装版会把仓库里的图集、样例图全拷上（约 7.8 MB），换哪个演示都小不了：
+  Windows 设置 9.5 MB（量的），皮肤演示约 11.4 MB（按文件加出来的，没另跑一回）。要小就用发布包。
 
 ## 怎么用：三步
 
@@ -57,18 +62,33 @@ webBackend.setScriptFilter(file -> !file.endsWith("freetype.js"));    // 启动�
 
 演示：`./gradlew :teavm:buildWebFont`（产出 `teavm/build/dist/webapp`），`./gradlew :teavm:runWebFont` 起 Jetty 边看边改
 （`-PjettyPort=8099` 换端口），带源码映射的调试版是 `buildWebFontDebug` / `runWebFontDebug`。
-入口是 `teavm` 模块的 `BsWebFontLauncher`，应用和桌面演示是同一个 `CodeSkinDemoApp`。
+
+**跑哪个演示**（2026-12-17）：`-Pdemo=` 选，缺省 `skin`。
+
+| `-Pdemo=` | 应用（和桌面上是同一个） | 窗口 | 入口（`teavm` 模块） |
+|---|---|---|---|
+| `skin`（缺省） | `BsSkinApp`：皮肤 / 主题演示 | 1280×800 | `BsWebFontLauncher` |
+| `winsettings` | `WinSettingsApp`：Windows 设置复刻 | 1100×720 | `WinSettingsWebFontLauncher` |
+| `codeskin` | `CodeSkinDemoApp`：「用代码建皮肤」的最小示例，登录表单（[custom-skin-from-code.md](./custom-skin-from-code.md)） | 720×520 | `CodeSkinWebFontLauncher` |
+
+要长期换，改 `teavm/build.gradle` 里 `demo` 那一行的默认值。三个入口都是十几行，公共部分在 `WebLaunch`；别的工程不用 TTF 的时候把
+`BsWebFontLauncher`、`WebLaunch`、`BsJsGlyphRasterizer` 当样板抄。演示里的 `MySkin.build(主题, ttf)` 在网页字体版上走平台字体
+（`MySkin.font`：登记了平台光栅器就不碰 TTF），所以这几个演示应用一行不用改。
 
 **放到服务器上用发布包**（2026-12-17，照 java-decompile / cube-rubik 的做法）：
 
 ```bash
-./gradlew :teavm:releasePak                  # → teavm/build/dist/webapp，约 1.1 MB：
-                                            #   资源全在一个加密的 assets.pak 里（词表 + libGDX 自带的着色器和默认字体，13 项、61 KB），
-                                            #   演示用不上的都不带（皮肤、emoji / 图标图集、根 assets 目录）；
-                                            #   app.wasm 整体加密，页面里的 loader.js 在浏览器里解开再编译
-./gradlew :teavm:releasePak -PwasmCrypt=off  # 不加密 wasm（排查用）
-./gradlew :teavm:serve -Pdir=<目录>          # 起 Jetty 看一份现成的 webapp 目录，不重新出包
+./gradlew :teavm:releasePak                      # → teavm/build/dist/webapp，缺省皮肤 / 主题演示，约 4.9 MB：
+                                                #   资源全在一个加密的 assets.pak 里（词表 + 图标集 + 3 张样例图 + libGDX 自带的着色器和默认字体，20 项、1.3 MB）；
+                                                #   皮肤（TTF 和烘焙的位图字体）不带；app.wasm 整体加密，页面里的 loader.js 在浏览器里解开再编译
+./gradlew :teavm:releasePak -Pdemo=winsettings   # Windows 设置，约 6.9 MB（彩色 emoji 图集 5.2 MB；
+                                                #   加 -PdemoEmoji=off 不带它 → 约 1.7 MB，但左栏和列表里的图标大半没了）
+./gradlew :teavm:releasePak -Pdemo=codeskin      # 最小示例，约 1.1 MB（资源只有词表）
+./gradlew :teavm:releasePak -PwasmCrypt=off      # 不加密 wasm（排查用）
+./gradlew :teavm:serve -Pdir=<目录>              # 起 Jetty 看一份现成的 webapp 目录，不重新出包
 ```
+
+三个演示共用这一个产物目录：出了哪个就是哪个，换演示要重新出（出好的先拷走）。每个演示往 pak 里带什么，清单在 `teavm/build.gradle` 的 `packResources` 上头。
 
 放上去就是一堆静态文件：`index.html`、`app.wasm`、`loader.js`、`wasm-gc-runtime.min.js`、`scripts/`、`assets/`（pak + 启动图）。
 页面地址要以 `/` 结尾或者叫 `index.html`；`loader.js` 不能丢（没有它 wasm 解不开）。加密是**混淆级**的：pak 的 key 在 wasm 里，
@@ -250,18 +270,25 @@ public final class BsJsGlyphRasterizer implements BsGlyphRasterizer {
 
 - 桌面：藏着窗口的自检过（`AwtFontLauncher -PrasterProbe`），5 处变异全红——不传贴图（画到屏上没墨）、
   光栅器报没字形（尺寸不对）、`yoffset` 漏减字体顶到基线那一截 / 正负号反（位置不对）、不给字体时不认光栅器（退成了 TTF）。
-- 网页：`:teavm:buildWebFont` 的正式包在无头 Chrome 里整个界面画出来了（标题、折行的说明、两个输入框、勾选框、两个按钮、开关，
-  全是浏览器字体；中文由系统字体出）。控制台里除了 gdx-teavm 自己收摊那一下没有别的错（见下）。
+- 网页：`:teavm:buildWebFont` 的正式包（12-16 时入口跑的是最小示例 `CodeSkinDemoApp`，现在是 `-Pdemo=codeskin`）在无头 Chrome 里整个界面画出来了
+  （标题、折行的说明、两个输入框、勾选框、两个按钮、开关，全是浏览器字体；中文由系统字体出）。控制台里除了 gdx-teavm 自己收摊那一下没有别的错（见下）。
 - TTF 那条路：`:teavm:buildRelease` 照旧编得出；桌面上"不认光栅器"那一处变异跑的时候，皮肤就是从自带的 TTF 建起来的、界面照常出来了。
 
 **没验**：
 
 - 真浏览器、真显卡上没看（只在无头 Chrome + 软件渲染里验的）；高分辨率屏上的清晰度、不同系统上的字体效果没逐个看。
 - `@font-face` 网页字体那条（自定义字体栈）没试；`serif` 族、粗体 / 斜体样式没在界面上看过。
-- 图标 / emoji 的图集不带的话（那 6.7 MB）界面有没有哪里要它们，没试——演示界面不用，别的界面自己看。
-- 发布包 `:teavm:releasePak`（2026-12-17 验的）：在无头 Chrome 里起来了——加密的 wasm 经 `loader.js` 解开编译（1.7 秒进 main）、
-  `PakBootstrap` 从 pak 挂上 13 个资源、登录表单画出来。没在真浏览器、真服务器上试；那份 pak 里没有 emoji / 图标图集，
-  用到它们的界面（`BsIcon.loadEmoji` 这些）在发布包里是什么样，没试。
+- 图标 / emoji 的图集：皮肤演示要用图标集和 3 张样例图（不带：图标的位置是空的，卡片页按代码会显示「图片加载失败」——这条没试），
+  Windows 设置要用彩色 emoji 和头像图集（不带会退成文字 emoji / 纯色圆，见下）。发布包按演示带，清单在 `teavm/build.gradle` 的 `packResources` 上头；
+  别的界面自己看。
+- 发布包 `:teavm:releasePak`（2026-12-17 验的，无头 Chrome + 软件渲染）：三个演示都起来了。
+  - 皮肤 / 主题演示（缺省）：加密的 wasm 经 `loader.js` 解开编译、`PakBootstrap` 从 pak 挂上 20 个资源、首页画出来；点进「卡片」页两张样例图读出来了，
+    点开带图标的模态框图标集（2078 个图标）从 pak 里加载成功；切到浅色主题界面重建，左栏照常能点。
+  - Windows 设置（`-Pdemo=winsettings`）：主页和「系统」二级页正常，彩色 emoji 图标、头像都从 pak 里读出来。不带图集（`-PdemoEmoji=off`）功能不受影响，
+    但左栏和列表里的图标大半没了（文字 emoji 网页字体画不出来）、头像成了纯色圆。
+  - 最小示例（`-Pdemo=codeskin`）：同 12-16 那次，`PakBootstrap` 挂上 13 个资源、登录表单画出来。
+  - 另外两条出包路径各点了一下：散装的 `:teavm:buildWebFont -Pdemo=winsettings`、老的 TTF 版 `:teavm:buildRelease -Pdemo=winsettings`（freetype.js 出字）都起来了。
+  没验的：真浏览器、真服务器；三个包都只看了头一屏和点到的那几页，其余页面没逐页看。
 - 无头 Chrome 截图收摊时会报一个 `dereferencing a null pointer`：页面还没起来就 `pagehide` 的话是 gdx-teavm 的
   `WebPreloadApplicationListener.dispose()`（`stage` 还没建，调用栈里看到的）；起来了的话是它的 `visibilitychange` 监听
   （`pagehide` 里已经把 `curListener` 置空了又去 `pause()`——这个是照调用栈和事件先后推的）。都是 gdx-teavm 收摊那一下的事，
@@ -276,5 +303,5 @@ public final class BsJsGlyphRasterizer implements BsGlyphRasterizer {
 | 网页字体版一启动报找不到 `…/LXGWWenKaiScreen.ttf` | 代码里哪处还显式给了 TTF（`build(主题, ttf)` / `BsFonts.incremental`），而皮肤目录没带 |
 | 用 `@font-face` 的字体，头一批字不是它 | 字体还没加载完就画了：先 `document.fonts.load` 再启动应用 |
 | 粗体不粗 | 那套皮肤里的字体是按常规字重登记的；要粗体拿 `forStyle(new BsFontStyle(BsFontStyle.SANS, BsFontStyle.BOLD))` 另建一份 |
-| 中文是方块 | `available()` 那一关没过却硬用了光栅器；或者这个字不在基本平面里（emoji、部分生僻字） |
+| 中文是方块 | `available()` 那一关没过却硬用了光栅器（系统没有中文字体）；或者字体里没有这个字：基本平面里缺的字浏览器画成豆腐块，增补区的字（emoji、部分生僻字）libGDX 排文字时拆成两个代理字符、当缺字跳过（12-17 起以前是两个"坏字符"小方块） |
 | 无界面自检不出来东西 | 这个模块没挂 slf4j 的实现，`log` 不出东西；自检结果是用 `System.out` 打的 |
