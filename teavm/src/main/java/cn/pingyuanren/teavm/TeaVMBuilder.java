@@ -21,6 +21,7 @@ import java.util.List;
 import cn.pingyuanren.bs.demo.BsControlsTestScreen;
 import com.badlogic.gdx.Files.FileType;
 import com.github.xpenatan.gdx.teavm.backends.shared.config.AssetFileHandle;
+import com.github.xpenatan.gdx.teavm.backends.shared.config.AssetFilter;
 import com.github.xpenatan.gdx.teavm.backends.shared.config.builder.TeaBuilder;
 import com.github.xpenatan.gdx.teavm.backends.web.config.backend.WebBackend;
 import org.teavm.tooling.TeaVMSourceFilePolicy;
@@ -36,6 +37,10 @@ import org.teavm.vm.TeaVMOptimizationLevel;
  * {@code releasePak} 传 {@code "pak"}，资源走 assets.pak（见 teavm/build.gradle）。</p>
  * <p>皮肤是代码建的（{@code MySkin}）：字体在浏览器里靠 freetype.js 按需增量生成，所以 {@code gdx-freetype-web} 和
  * {@code freetype.js} 都要带着（TeaVMLauncher 启动时先加载它）。</p>
+ *
+ * <p><b>网页字体版</b>（参数 {@code "webfont"}，2026-12-16；任务 {@code :teavm:buildWebFont} / {@code :teavm:runWebFont}）：
+ * 入口换成 {@link BsWebFontLauncher}，字由浏览器画（{@code BsJsGlyphRasterizer}）——不带 freetype.js，也不带皮肤目录
+ * （TTF 和烘焙的皮肤文件都用不着，几十 MB）。见 {@code docs/web-fonts.md}。</p>
  */
 public class TeaVMBuilder {
 
@@ -47,6 +52,8 @@ public class TeaVMBuilder {
             {"cn/pingyuanren/bs/i18n/", "i18n：core 通用翻译包（properties）"},
             {"cn/pingyuanren/bs/demo/i18n/", "i18n：演示的业务翻译包（properties）"},
     };
+    /** 网页字体版（{@code webfont}）不带的那个目录：皮肤（TTF 和烘焙的皮肤文件）。 */
+    private static final AssetFilter NO_SKIN = file -> !file.contains("/cn/pingyuanren/bs/ui/skin/");
 
     public static void main(String[] args) throws Exception {
 
@@ -56,28 +63,41 @@ public class TeaVMBuilder {
         boolean startJetty = false;
         // releasePak 任务传 "pak"：资源打进 assets.pak（发布线上）；不传则开发 / 原 buildRelease 走散列资源
         boolean pak = false;
+        // buildWebFont / runWebFont 任务传 "webfont"：网页字体版（见类注释）
+        boolean webFont = false;
         for (String arg : args) {
             if ("debug".equals(arg)) debug = true;
             else if ("run".equals(arg)) startJetty = true;
             else if ("pak".equals(arg)) pak = true;
+            else if ("webfont".equals(arg)) webFont = true;
+        }
+        if (webFont && pak) {
+            throw new IllegalArgumentException("webfont 和 pak 不能一起用（网页字体版没有自己的资源包）");
         }
 
         WebBackend webBackend = new WebBackend()
-                .setHtmlWidth(BsControlsTestScreen.WIN_W) /* 与桌面演示窗口一致 */
-                .setHtmlHeight(BsControlsTestScreen.WIN_H)
-                .setHtmlTitle("bs-demo")
+                .setHtmlWidth(webFont ? BsWebFontLauncher.WIN_W : BsControlsTestScreen.WIN_W) /* 与桌面演示窗口一致 */
+                .setHtmlHeight(webFont ? BsWebFontLauncher.WIN_H : BsControlsTestScreen.WIN_H)
+                .setHtmlTitle(webFont ? "bs-ui web fonts" : "bs-demo")
                 .setWebAssembly(true) /* WASM 输出 */
                 .setStartJettyAfterBuild(startJetty)
-                .setJettyPort(8080);
-                // 不过滤脚本：freetype.js 要跟着走（皮肤是代码建的，字体靠它在浏览器里增量生成）
+                .setJettyPort(Integer.getInteger("teavm.jettyPort", 8080));
+        if (webFont) {
+            // 不带 1MB 的 freetype.js：字体走浏览器（BsJsGlyphRasterizer），不走 FreeType
+            webBackend.setScriptFilter(file -> !file.endsWith("freetype.js"));
+        }
+        // 平时不过滤脚本：freetype.js 要跟着走（皮肤是代码建的，字体靠它在浏览器里增量生成）
         TeaBuilder builder = new TeaBuilder(webBackend);
         for (AssetFileHandle handle : getAssetFileHandles(pak)) {
+            // 网页字体版不带皮肤目录（TTF + 烘焙的皮肤文件，字由浏览器画）：磁盘上的（根 assets 目录）、classpath 里的
+            // （bs-assets-skin）都不带。gdx-teavm 给每个资源句柄留了过滤器，收到的路径是 "/cn/pingyuanren/bs/ui/skin/…"
+            if (webFont) handle.filter = NO_SKIN;
             builder.addAssets(handle);
         }
         builder
                 .setMaxHeapSize(1024 * 1024 * 1024)
                 .setOptimizationLevel(debug ? TeaVMOptimizationLevel.SIMPLE : TeaVMOptimizationLevel.ADVANCED)
-                .setMainClass(TeaVMLauncher.class.getName())
+                .setMainClass(webFont ? BsWebFontLauncher.class.getName() : TeaVMLauncher.class.getName())
                 .setObfuscated(!debug)
                 .setDebugInformationGenerated(debug)
                 .setSourceMapsFileGenerated(debug)

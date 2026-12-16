@@ -58,12 +58,19 @@ run {
   workingDir = rootProject.file('assets').path
   setIgnoreExitValue(true)
 
-  // 把 bs.* 系统属性转发到 run 的 JVM（如 -Dbs.pak.spike=true）
+  // 把 bs.* 系统属性转发到 run 的 JVM（如 -Dbs.pak.spike=true）；demo.font 是 CodeSkinDemoApp 的字体文件参数
   System.getProperties().each { k, v ->
-    if (k.toString().startsWith('bs.')) systemProperty k.toString(), v
+    if (k.toString().startsWith('bs.') || k.toString() == 'demo.font') systemProperty k.toString(), v
   }
 
   if (os.contains('mac')) jvmArgs += "-XstartOnFirstThread"
+
+  // 「不给字体」的无界面自检（AwtFontLauncher）：-PrasterProbe=<秒数> → 藏着窗口跑、核完光栅字体自己退，
+  // 不弹窗口。例：./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher -PrasterProbe=4
+  if (project.hasProperty('rasterProbe')) {
+    systemProperty 'bs.hidden', 'true'
+    systemProperty 'bs.autoExit', project.property('rasterProbe').toString()
+  }
 }
 
 // 打包 skin/emoji/icons/demo-i18n 为 assets.pak（明文条目，P2；P3 才加密/压缩）。

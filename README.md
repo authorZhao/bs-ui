@@ -143,15 +143,17 @@ BsUI.setTheme(BsDarkTheme.INSTANCE);   // 切主题，监听器回调里重建 U
 
 ```java
 FileHandle ttf = Gdx.files.internal("fonts/MyFont.ttf");      // 自己的字体；系统字体用 Gdx.files.absolute("C:/Windows/Fonts/msyh.ttc")
-BsUI.registerTheme("light", BsLightTheme.INSTANCE, MySkin.build(BsLightTheme.INSTANCE, ttf));
-BsUI.registerTheme("dark",  BsDarkTheme.INSTANCE,  MySkin.build(BsDarkTheme.INSTANCE, ttf));
+BsUI.registerTheme("light", BsLightTheme.INSTANCE, BsCodeSkin.build(BsLightTheme.INSTANCE, ttf));
+BsUI.registerTheme("dark",  BsDarkTheme.INSTANCE,  BsCodeSkin.build(BsDarkTheme.INSTANCE, ttf));
 BsUI.setTheme("dark");
 Skin skin = BsUI.getSkin();                                    // 组件照常从这儿取
 ```
 
-`MySkin` 是你自己工程里一个几十行的类（字体放进皮肤 → `BsSkinFactory.augmentWithBsStyles` → 完事）。
+`BsCodeSkin` 是库里的皮肤类（字体放进皮肤 → `BsSkinFactory.augmentWithBsStyles` → 完事；以前这一步要自己写一个几十行的 `MySkin`）。
 完整、能直接跑的例子（皮肤类 + 应用 + 启动器，仓库里就是 `CodeSkinLauncher`）见
 [docs/custom-skin-from-code.md](./docs/custom-skin-from-code.md)。
+**不给字体也行**：`BsCodeSkin.build(主题)`——网页上用浏览器字体，Web 包不带字体文件和 freetype.js（省几十 MB），
+见 [docs/web-fonts.md](./docs/web-fonts.md)。
 
 加载 JSON 皮肤文件的话，注入自定义字体（三步法）：
 
@@ -175,6 +177,10 @@ cd bs-ui
 
 # 「用代码建皮肤」的最小完整示例（不加载皮肤文件；-Ddemo.font=<字体文件> 换成本地字体）
 ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.CodeSkinLauncher
+
+# 不给字体、连字体文件都不读（系统字体）；网页上同一个应用用浏览器字体、不带字体文件
+./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher
+./gradlew :teavm:buildWebFont     # 产物在 teavm/build/dist/webapp（约 8.8 MB，其中 6.7 MB 是演示没用到的 emoji / 图标图集）
 ```
 
 **方式二：直接下载打好的包（GitHub Releases）** 📥
@@ -195,6 +201,7 @@ cd bs-ui
 > ⚠️ **Web 版提示**：首次打开需**下载约 20MB 的资源包 + wasm**，网速慢时首屏可能要等较长时间（白屏/加载页属于正常现象），请耐心等待或优先体验桌面版。
 
 > 📚 用代码建皮肤（推荐给真实项目）见 [docs/custom-skin-from-code.md](./docs/custom-skin-from-code.md)；
+> **网页上不带字体文件**（浏览器字体，`:teavm:buildWebFont`）见 [docs/web-fonts.md](./docs/web-fonts.md)；
 > 完整入门（Skin 初始化、字体全局共享、生命周期范式、用自己的资源替换自带皮肤/图标/emoji、常见错误）见 [docs/getting-started.md](./docs/getting-started.md)。
 
 ## 🧱 模块结构

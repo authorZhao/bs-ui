@@ -148,15 +148,18 @@ from a single TTF, and no character set is needed:
 
 ```java
 FileHandle ttf = Gdx.files.internal("fonts/MyFont.ttf");      // your own font; a system font: Gdx.files.absolute("C:/Windows/Fonts/msyh.ttc")
-BsUI.registerTheme("light", BsLightTheme.INSTANCE, MySkin.build(BsLightTheme.INSTANCE, ttf));
-BsUI.registerTheme("dark",  BsDarkTheme.INSTANCE,  MySkin.build(BsDarkTheme.INSTANCE, ttf));
+BsUI.registerTheme("light", BsLightTheme.INSTANCE, BsCodeSkin.build(BsLightTheme.INSTANCE, ttf));
+BsUI.registerTheme("dark",  BsDarkTheme.INSTANCE,  BsCodeSkin.build(BsDarkTheme.INSTANCE, ttf));
 BsUI.setTheme("dark");
 Skin skin = BsUI.getSkin();                                    // components take it from here as usual
 ```
 
-`MySkin` is a small class (a few dozen lines) in your own project: fonts into the skin → `BsSkinFactory.augmentWithBsStyles` → done.
+`BsCodeSkin` is the skin class that ships with the library (fonts into the skin → `BsSkinFactory.augmentWithBsStyles` → done;
+this used to be a `MySkin` of a few dozen lines in your own project).
 A complete, runnable example (skin class + application + launcher — `CodeSkinLauncher` in this repository) is in
 [docs/custom-skin-from-code-en.md](./docs/custom-skin-from-code-en.md).
+**No font at all works too**: `BsCodeSkin.build(theme)` — on the web that means browser fonts, with a web build that carries
+no font files and no freetype.js (tens of MB less): see [docs/web-fonts-en.md](./docs/web-fonts-en.md).
 
 If you load JSON skin files, inject a custom font with the 3-step flow:
 
@@ -180,6 +183,10 @@ cd bs-ui
 
 # the minimal complete "build the skin in code" example (no skin files; -Ddemo.font=<file> uses a local font)
 ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.CodeSkinLauncher
+
+# no font at all, not even a font file (system fonts); the same app on the web uses browser fonts and ships no font files
+./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher
+./gradlew :teavm:buildWebFont     # output in teavm/build/dist/webapp (about 8.8 MB, 6.7 MB of which are emoji / icon atlases the demo does not use)
 ```
 
 **Option 2: download a prebuilt package (GitHub Releases)** 📥
@@ -200,6 +207,7 @@ The [Releases](https://github.com/authorZhao/bs-ui/releases) page provides ready
 > ⚠️ **Web build note**: the first load **downloads a ~20MB asset bundle + wasm**. On a slow connection the first screen may take quite a while (a blank/loading page is normal) — please be patient, or try the desktop build first.
 
 > 📚 Building the skin in code (recommended for real projects): [docs/custom-skin-from-code-en.md](./docs/custom-skin-from-code-en.md).
+> **A web build without font files** (browser fonts, `:teavm:buildWebFont`): [docs/web-fonts-en.md](./docs/web-fonts-en.md).
 > Full guide (Skin init, global font sharing, lifecycle patterns, using your own skin/icons/emoji instead of the bundled ones, common pitfalls) in [docs/getting-started-en.md](./docs/getting-started-en.md).
 
 ## 🧱 Module layout

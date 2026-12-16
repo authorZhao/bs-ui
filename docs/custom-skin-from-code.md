@@ -5,6 +5,9 @@
 这是**真实项目推荐的做法**：不加载烘焙好的皮肤文件，自己写代码初始化皮肤；字体从一份 TTF **按需增量**生成，不用给字符表。
 gdx-md 是这么做的，bs-ui 自己的 `BsControlsLauncher` / `BsSkinLauncher` 两个演示启动器也是（2026-12-16 改过来的）。
 
+> 2026-12-16 晚起这套皮肤库里有现成的：**`BsCodeSkin`**（下面 `MySkin` 的库版本）。还可以**不给字体**——网页上用浏览器字体，
+> Web 包不带字体文件、也不带 freetype.js，见 [web-fonts.md](./web-fonts.md)。
+
 - [和 `BsUI.init()` 的区别](#和-bsuiinit-的区别)
 - [完整的 demo](#完整的-demo)
 - [逐段说明](#逐段说明)
@@ -24,19 +27,23 @@ gdx-md 是这么做的，bs-ui 自己的 `BsControlsLauncher` / `BsSkinLauncher`
 | 字体 | 位图字体，字符集在烘焙的时候就定了 | FreeType **增量**：用到哪个字才生成哪个，不用字符表 |
 | 启动 | 读 json、加载图集 | 程序化生成样式；三套皮肤连头一批字大约 1 秒（本机实测） |
 | 定制 | 改 json | 改代码：自己的 `Skin` 子类，样式想加就加 |
-| 依赖 | `bs-assets-skin` | 桌面端要 freetype 的 natives（见下面「常见问题」） |
+| 依赖 | `bs-assets-skin` | 桌面端要 freetype 的 natives（见下面「常见问题」）；网页上用浏览器字体的话连字体文件和 freetype.js 都不要（[web-fonts.md](./web-fonts.md)） |
 
 两条路**别混用**：`BsUI.init()` 会把烘焙的三套按 `bs-light` / `bs-dark` / `bs-admin` 登记进去，和你自己登记的撞名。
 
 ## 完整的 demo
 
 三个文件，抄下来就能跑。它们在仓库里是真有的：`MySkin` 和 `CodeSkinDemoApp` 在 `demo` 模块，`CodeSkinLauncher` 在 `lwjgl3` 模块。
+（`CodeSkinDemoApp` 12-16 晚起直接用库里的 `BsCodeSkin`；`MySkin` 留在这儿当手写版的例子，另外几个老演示也还在用它。）
 
 ```bash
 ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.CodeSkinLauncher
 
 # 用系统里的字体（本地的），不用 bs-ui 自带的那份
 ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.CodeSkinLauncher -Ddemo.font=C:/Windows/Fonts/msyh.ttc
+
+# 不给字体、连字体文件都不读（系统字体，Java2D 画）；网页上同一个应用换成浏览器字体：./gradlew :teavm:buildWebFont
+./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher
 ```
 
 出来一个小窗口：一个登录表单、两个按钮、一个"深色主题"的开关——拨一下就换皮肤、重建界面。
@@ -160,12 +167,18 @@ public final class MySkin extends Skin {
 
 ### 2. 应用：`CodeSkinDemoApp.java`
 
+> 2026-12-16 晚起这个演示用的是库里现成的 `BsCodeSkin`（下面这一段就是它的手写版，多了"不给字体"那条路）：
+> `BsCodeSkin.build(主题, ttf)` 同 `MySkin.build`，`BsCodeSkin.build(主题)` 不给字体——网页上就是浏览器字体，
+> Web 包不带字体文件，见 [web-fonts.md](./web-fonts.md)。
+
 ```java
 package cn.pingyuanren.bs.game;
 
 import cn.pingyuanren.bs.ui.BsButton;
 import cn.pingyuanren.bs.ui.BsCheckBox;
+import cn.pingyuanren.bs.ui.BsCodeSkin;
 import cn.pingyuanren.bs.ui.BsDarkTheme;
+import cn.pingyuanren.bs.ui.BsFonts;
 import cn.pingyuanren.bs.ui.BsLightTheme;
 import cn.pingyuanren.bs.ui.BsSwitch;
 import cn.pingyuanren.bs.ui.BsTextField;
@@ -188,33 +201,44 @@ import com.badlogic.gdx.utils.viewport.ScreenViewport;
  *
  * <p>三样东西，缺一不可：</p>
  * <ol>
- *   <li><b>字体</b>：一份 TTF，按需增量生成（{@link MySkin#font}）。随包带的、系统里的都行，<b>不用给字符表</b>。</li>
- *   <li><b>皮肤</b>：{@link MySkin#build}——字体放进皮肤，再让 {@code BsSkinFactory.augmentWithBsStyles} 把组件样式程序化生成出来。
+ *   <li><b>字体</b>：给一份 TTF 就从它按需增量生成（随包带的、系统里的都行，<b>不用给字符表</b>）；<b>不给</b>就用平台字体
+ *       ——网页上是浏览器字体（{@code ./gradlew :teavm:buildWebFont}），桌面上是 bs-ui 自带的那份、或者启动器登记的光栅器
+ *       （{@code AwtFontLauncher}）。窗口第二行写着实际用的是哪个。</li>
+ *   <li><b>皮肤</b>：{@link BsCodeSkin#build}——字体放进皮肤，再让 {@code BsSkinFactory.augmentWithBsStyles} 把组件样式程序化生成出来。
  *       不调 {@code BsUI.init()}，不加载烘焙好的皮肤文件。</li>
  *   <li><b>登记</b>：{@code BsUI.registerTheme(...)}。组件照常从 {@code BsUI.getSkin()} 取皮肤，别的都不用改。</li>
  * </ol>
  *
- * <p>启动：{@code ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.CodeSkinLauncher}。
- * 用系统里的字体：加 {@code -Ddemo.font=C:/Windows/Fonts/msyh.ttc}。
- * 完整讲解见 {@code docs/custom-skin-from-code.md}。</p>
+ * <p>启动：桌面 {@code ./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.CodeSkinLauncher}（缺省不给字体，退到 bs-ui 自带的 TTF；
+ * 用系统里的字体：加 {@code -Ddemo.font=C:/Windows/Fonts/msyh.ttc}）；不给字体、连字体文件都不读：
+ * {@code -PmainClass=cn.pingyuanren.bs.test.AwtFontLauncher}；网页（浏览器字体、不带字体文件）：{@code ./gradlew :teavm:buildWebFont}。
+ * 完整讲解见 {@code docs/custom-skin-from-code.md}、{@code docs/web-fonts.md}。</p>
  *
  * @author authorZhao
  * @since 2026-12-16
  */
 public class CodeSkinDemoApp extends Game {
 
-    /** 字体文件。缺省是 bs-ui 自带的那份（在 classpath 里）；启动参数 {@code -Ddemo.font=<文件>} 换成本地的，比如系统字体。 */
-    public static final String FONT = System.getProperty("demo.font",
-            "cn/pingyuanren/bs/ui/skin/LXGWWenKaiScreen.ttf");
+    /**
+     * 字体文件：启动参数 {@code -Ddemo.font=<文件>} 给了，就从它按需增量生成；不给（缺省）就是 null——
+     * 皮肤用平台字体（{@code BsCodeSkin.build(主题)}）。
+     */
+    public static final String FONT = System.getProperty("demo.font");
+
+    /** 这次启动用的字体文件（{@link #FONT} 给了才有）；null = 不给，走平台字体。 */
+    private static FileHandle ttf;
 
     @Override
     public void create() {
-        // ① 字体：随包带的走 internal，本地的（带盘符 / 以 / 开头的绝对路径）走 absolute。都不用字符表
-        FileHandle ttf = FONT.matches("^[A-Za-z]:.*|^/.*") ? Gdx.files.absolute(FONT) : Gdx.files.internal(FONT);
+        // ① 字体：给了就用它（随包带的走 internal，本地的（带盘符 / 以 / 开头的绝对路径）走 absolute）。不给就是 null
+        ttf = null;
+        if (FONT != null && !FONT.isBlank()) {
+            ttf = FONT.matches("^[A-Za-z]:.*|^/.*") ? Gdx.files.absolute(FONT) : Gdx.files.internal(FONT);
+        }
 
         // ② 每套主题建一份皮肤，登记进 BsUI。最先登记的那套自动成为当前主题
-        BsUI.registerTheme(BsLightTheme.INSTANCE.name(), BsLightTheme.INSTANCE, MySkin.build(BsLightTheme.INSTANCE, ttf));
-        BsUI.registerTheme(BsDarkTheme.INSTANCE.name(), BsDarkTheme.INSTANCE, MySkin.build(BsDarkTheme.INSTANCE, ttf));
+        BsUI.registerTheme(BsLightTheme.INSTANCE.name(), BsLightTheme.INSTANCE, build(BsLightTheme.INSTANCE, ttf));
+        BsUI.registerTheme(BsDarkTheme.INSTANCE.name(), BsDarkTheme.INSTANCE, build(BsDarkTheme.INSTANCE, ttf));
 
         // ③ 切主题的时候重建界面：皮肤换了，旧界面上的 actor 还指着旧皮肤那批样式
         BsUI.get().addOnThemeChangeListener(theme -> Gdx.app.postRunnable(() -> setScreen(new DemoScreen())));
@@ -222,12 +246,22 @@ public class CodeSkinDemoApp extends Game {
         setScreen(new DemoScreen());
     }
 
+    /** 一套主题的皮肤：给了字体文件就从它生成，不给就走平台字体。 */
+    private static BsCodeSkin build(BsTheme theme, FileHandle ttf) {
+        return ttf == null ? BsCodeSkin.build(theme) : BsCodeSkin.build(theme, ttf);
+    }
+
+    /** 现在字体从哪儿来（窗口上那一行说明用）。 */
+    private static String fontSource(FileHandle ttf) {
+        return ttf == null ? BsFonts.platformFonts().name() : "TTF " + ttf.path();
+    }
+
     @Override
     public void dispose() {
         super.dispose();
         // 先放皮肤（共用的字体它会先从自己身上摘出去），再放字体，最后清全局状态
         for (Skin s : BsUI.registeredSkins()) s.dispose();
-        MySkin.disposeFonts();
+        BsCodeSkin.disposeFonts();
         BsUI.dispose();
     }
 
@@ -244,8 +278,11 @@ public class CodeSkinDemoApp extends Game {
             stage.addActor(root);
 
             root.add(new Label("用代码建的皮肤", style("font-xxl", "bs-text-primary"))).row();
-            root.add(new Label("字体从一份 TTF 按需增量生成，汉字用到才画，不用给字符表。",
-                    style("font-md", "bs-text-secondary"))).padTop(8).row();
+            // 这一行会很长（网页字体那一串字体栈有一百多个字符）：折行、占满一栏，不然整栏被它撑宽、上面的标题都挤到右边去了
+            Label about = new Label("字体：" + fontSource(ttf) + "。用到哪个字才画，不用给字符表。",
+                    style("font-md", "bs-text-secondary"));
+            about.setWrap(true);
+            root.add(about).growX().padTop(8).row();
 
             // 表单：两行输入
             Table form = new Table();
@@ -256,7 +293,7 @@ public class CodeSkinDemoApp extends Game {
             form.add(new Label("密码", style("font-md", "bs-text-primary"))).padTop(10).padBottom(4).row();
             form.add(new BsTextField("", skin)).width(280).row();
             form.add(new BsCheckBox("记住我", skin)).padTop(10).row();
-            root.add(form).padTop(20).row();
+            root.add(form).left().padTop(20).row();     // 这几行都靠左：上面那行说明折行以后整栏有窗口那么宽，不写 left 就居中了
 
             // 按钮
             Table buttons = new Table();
@@ -264,7 +301,7 @@ public class CodeSkinDemoApp extends Game {
                     BsButton.Variant.PRIMARY, BsButton.Style.SOLID, BsButton.Size.MD)).padRight(8);
             buttons.add(new BsButton("取消", skin,
                     BsButton.Variant.SECONDARY, BsButton.Style.OUTLINE, BsButton.Size.MD));
-            root.add(buttons).padTop(16).row();
+            root.add(buttons).left().padTop(16).row();
 
             // 切主题：开关变了就 BsUI.setTheme，界面由上面登记的监听器重建
             BsTheme now = BsUI.currentTheme();
@@ -274,7 +311,7 @@ public class CodeSkinDemoApp extends Game {
                 BsTheme next = on ? BsDarkTheme.INSTANCE : BsLightTheme.INSTANCE;
                 if (next != BsUI.currentTheme()) BsUI.setTheme(next);
             });
-            root.add(dark).padTop(20).row();
+            root.add(dark).left().padTop(20).row();
 
             Gdx.input.setInputProcessor(stage);
         }
@@ -438,7 +475,8 @@ dependencies {
 }
 ```
 
-`MySkin` 拷进你的工程、改个名就行。真实项目里字体往往不止一个来源（正文用系统的、代码用随包的等），
+直接用库里的 `BsCodeSkin`（`build(主题, ttf)` 同 `MySkin.build`）；想自己攥一份就照 `MySkin` 抄、改个名。
+真实项目里字体往往不止一个来源（正文用系统的、代码用随包的等），
 那就把 `font(ttf, size)` 的缓存键换成"来源 + 字号"——gdx-md 的 `MdSkin.font(face, px, markupEnabled)` 就是这么干的。
 
 ## 常见问题
@@ -452,6 +490,7 @@ dependencies {
 | 切完主题界面是花的 / 空的 | 没重建界面（见「登记、取用、切主题」） |
 | 自己登记的 `bs-dark` 被 `BsUI.init()` 的覆盖了 | 两条路混用了。用代码建就别调 `BsUI.init()` |
 | 带 `assets.pak` 的程序一启动报找不到 TTF（`File not found: …/LXGWWenKaiScreen.ttf`） | 资源包没把 TTF 收进去：`PakPacker` 缺省跳过 `.ttf`，皮肤用代码建的时候要带 `-ttf` 开关打包 |
+| 网页上想不带字体文件（省几十 MB） | 用浏览器字体：`BsJsGlyphRasterizer.register()` + `BsCodeSkin.build(主题)`，见 [web-fonts.md](./web-fonts.md) |
 | 高分屏上字发虚 | 字号是实际像素。界面有缩放的话，字号要按比例换算以后再生成 |
 
 ## `assets-skin` 模块还要不要

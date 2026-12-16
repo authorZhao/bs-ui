@@ -23,9 +23,12 @@ dependencies {
 }
 
 // TeaVM 不清理 dist：上一次的产物会残留（资源清单、旧资源）→ 每次转译前先删（同 gdx-md 的 teavm/build.gradle）
-tasks.matching { it.name in ["buildRelease", "buildDebug", "runRelease", "runDebug", "releasePak"] }.configureEach {
+tasks.matching { it.name in ["buildRelease", "buildDebug", "runRelease", "runDebug", "releasePak",
+                             "buildWebFont", "runWebFont", "buildWebFontDebug", "runWebFontDebug"] }.configureEach {
   doFirst { delete(layout.buildDirectory.dir("dist").get().asFile) }
 }
+// runXxx 起 Jetty 的端口：-PjettyPort=8099 换（默认 8080）
+def jettyPort = project.findProperty('jettyPort') ?: 8080
 
 tasks.register("runRelease", JavaExec) {
   description = "Run the TeaVM application hosted via a local Jetty server at http://localhost:8080/"
@@ -33,6 +36,7 @@ tasks.register("runRelease", JavaExec) {
   dependsOn(classes)
   mainClass.set(project.mainClassName)
   setClasspath(sourceSets.main.runtimeClasspath)
+  systemProperty 'teavm.jettyPort', jettyPort.toString()
   args += ["run"]
 }
 
@@ -42,6 +46,7 @@ tasks.register("runDebug", JavaExec) {
   dependsOn(classes)
   mainClass.set(project.mainClassName)
   setClasspath(sourceSets.main.runtimeClasspath)
+  systemProperty 'teavm.jettyPort', jettyPort.toString()
   args += ["debug", "run"]
 }
 
@@ -60,6 +65,48 @@ tasks.register("buildDebug", JavaExec) {
   mainClass.set(project.mainClassName)
   setClasspath(sourceSets.main.runtimeClasspath)
   args += ["debug"]
+}
+
+// ---- 网页字体版（2026-12-16）：不带字体文件、不带 freetype.js，字由浏览器画（docs/web-fonts.md）----
+// 入口是 BsWebFontLauncher：登记 BsJsGlyphRasterizer，皮肤用 BsCodeSkin.build(主题) 不给字体。
+// 和上头几个任务共用 build/dist（转译前都会清），要哪个版就跑哪个任务。
+tasks.register("runWebFont", JavaExec) {
+  description = "Run the web-font TeaVM application (no font files, no freetype.js) via local Jetty"
+  group("application")
+  dependsOn(classes)
+  mainClass.set(project.mainClassName)
+  setClasspath(sourceSets.main.runtimeClasspath)
+  systemProperty 'teavm.jettyPort', jettyPort.toString()
+  args += ["webfont", "run"]
+}
+
+tasks.register("buildWebFont", JavaExec) {
+  description = "Build the web-font TeaVM application (no font files, no freetype.js); doesn't run directly"
+  group("build")
+  dependsOn(classes)
+  mainClass.set(project.mainClassName)
+  setClasspath(sourceSets.main.runtimeClasspath)
+  args += ["webfont"]
+}
+
+// 带 Debug 的（不混淆 + 带源码映射 + 默认 DEBUG 日志）：网页字体版出了毛病拿它看调用栈
+tasks.register("runWebFontDebug", JavaExec) {
+  description = "Run the web-font TeaVM application with debug enabled via local Jetty"
+  group("application")
+  dependsOn(classes)
+  mainClass.set(project.mainClassName)
+  setClasspath(sourceSets.main.runtimeClasspath)
+  systemProperty 'teavm.jettyPort', jettyPort.toString()
+  args += ["webfont", "debug", "run"]
+}
+
+tasks.register("buildWebFontDebug", JavaExec) {
+  description = "Build the web-font TeaVM application with debug enabled; doesn't run directly"
+  group("build")
+  dependsOn(classes)
+  mainClass.set(project.mainClassName)
+  setClasspath(sourceSets.main.runtimeClasspath)
+  args += ["webfont", "debug"]
 }
 
 // For backwards compatibility with the earlier run and build tasks.
