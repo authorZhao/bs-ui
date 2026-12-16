@@ -12,9 +12,16 @@
 //   ext.publishDescription   = 'bs-ui core library'
 //   apply from: "$rootDir/gradle/publish.gradle"
 //
-// 坐标：group = 项目 group（cn.pingyuanren），version = 项目 version（0.3.0）
-// 产物：主 jar + sources jar + javadoc jar
-// 仓库：mavenLocal（默认启用）；远程仓库见下方注释段
+//   ./gradlew :core:publishMavenJavaPublicationToCentralPortalRepository … -PcentralRelease=true
+//                                                      Central ①：PUT 到 OSSRH Staging API（0.3.2 就是从这儿发的），传完要再调
+//                                                        一次 Portal 的 manual/upload，见 deploy/publish-central.sh。
+//                                                        别直接写 publish：那会把所有应用了本脚本的模块（连 icon / emoji）都发出去
+//   ./gradlew centralBundle -PcentralRelease=true       Central ②：签名后发到 build/central-repo/，打成一个
+//                                                        build/central-bundle/bs-ui-<版本>.zip（Portal Publisher API 要的包）。
+//                                                        只打包不上传；根工程上的任务，模块在自己的 build.gradle 里写了
+//                                                        ext.publishToCentral = true 才打进这个 zip
+// 哪些模块发、哪些不发：各模块 build.gradle 里的 publishToCentral（bundle 用），和 deploy/publish-central.sh 顶上的
+// MODULES（staging 用）；说明在 docs/publish-maven-central.md
 // ============================================================================
 
 // javadoc 容错：项目里部分历史 javadoc 注释有 @link 引用缺失 / HTML 字符问题，
@@ -32,16 +39,16 @@ javadoc {
 // sources jar（Maven Central 强制要求；本地用也有助于 IDE 调试跳转）
 tasks.register('sourcesJar', Jar) {
     from sourceSets.main.allSource
-    archiveClassifier.set('sources')
-    duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
+    archiveClassifier = 'sources'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
 // javadoc jar（Maven Central 强制要求）
 tasks.register('javadocJar', Jar) {
     dependsOn javadoc
     from javadoc.destinationDir
-    archiveClassifier.set('javadoc')
-    duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
+    archiveClassifier = 'javadoc'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
 publishing {
@@ -135,13 +142,51 @@ if (project.hasProperty('centralRelease')) {
                 //              官方兼容端点；maven-central/ 是只读下载仓库，PUT 会 404）
                 //   snapshot → Central Portal snapshot 仓库（可直接 PUT）
                 url = version.toString().endsWith('SNAPSHOT')
-                        ? uri('https://central.sonatype.com/repository/maven-snapshots/')
-                        : uri('https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/')
+                        ? uri(findProperty('centralSnapshotUrl') ?: 'https://central.sonatype.com/repository/maven-snapshots/')
+                        : uri(findProperty('centralStagingUrl') ?: 'https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/')
                 credentials {
                     username = findProperty('centralUser') as String
                     password = findProperty('centralToken') as String
                 }
             }
+
+            // bundle 用的本地目录仓库：签名后的文件先落在这儿（主 jar / sources / javadoc / pom，各带 .asc 和校验和），
+            // 再由根工程上的 centralBundle 打成一个 zip
+            maven {
+                name = 'centralBundle'
+                url = rootProject.layout.buildDirectory.dir('central-repo').get().asFile.toURI()
+            }
         }
+    }
+
+    // ---- 打成一个 bundle zip（多模块）----
+    // 汇总的任务登记在根工程上；每个应用了本脚本的模块把自己"发到本地目录"的那一步挂上去。
+    def bundleDir = rootProject.layout.buildDirectory.dir('central-repo')
+
+    // 每回打包前把目录清掉，别把上回的版本一起打进 zip。所有模块的发布任务都先过它这一关
+    def cleanBundle = rootProject.tasks.maybeCreate('centralBundleClean')
+    cleanBundle.group = 'publishing'
+    cleanBundle.description = '清掉上回打包留在 build/central-repo/ 里的东西'
+    cleanBundle.doLast { bundleDir.get().asFile.deleteDir() }
+
+    def toBundle = tasks.named('publishMavenJavaPublicationToCentralBundleRepository')
+    toBundle.configure { dependsOn cleanBundle }
+
+    // 只打包、不上传：build/central-bundle/bs-ui-<版本>.zip，zip 的根就是 cn/pingyuanren/<artifactId>/<版本>/…
+    // maven-metadata.xml 不进包：那是 Gradle 给本地目录仓库顺手生成的，没有签名，Central 那边自己的元数据自己生成
+    if (rootProject.tasks.findByName('centralBundle') == null) {
+        rootProject.tasks.register('centralBundle', Zip) {
+            group = 'publishing'
+            description = '签名后发到 build/central-repo/，再打成一个 zip（Maven Central Portal 的 bundle）；不上传'
+            from rootProject.layout.buildDirectory.dir('central-repo')
+            exclude '**/maven-metadata.xml', '**/maven-metadata.xml.*'
+            archiveFileName = "${rootProject.name}-${version}.zip"
+            destinationDirectory = rootProject.layout.buildDirectory.dir('central-bundle')
+        }
+    }
+    // 包里只收"这一回要发"的模块：模块在自己的 build.gradle 里写了 ext.publishToCentral = true 才算进去。
+    // bs-ui 里应用了本脚本的模块不止要发的那几个（icon / emoji 两个资源模块这一回不重发），靠这一句把它们留在包外头
+    if (project.ext.has('publishToCentral') && project.ext.publishToCentral) {
+        rootProject.tasks.named('centralBundle', Zip) { dependsOn toBundle }
     }
 }

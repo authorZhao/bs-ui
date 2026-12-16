@@ -11,13 +11,23 @@ eclipse.project.name = appName + '-core-all'
 // 用户只依赖 bs-ui-core-all 一个，Maven 传递依赖把 core 和三个 bs-assets-* 都拉下来，
 // 即"开箱即用"。本模块自身无源码/资源，jar 为空，意义在 POM 的依赖聚合。
 // （若后续想要字面意义的单 fat jar，再加 com.github.johnrengelman.shadow 插件做变体。）
+//
+// icon 和 emoji 是纯资源，**不重新发到中央仓库**（2026-12-16 定的）：中央仓库上的 0.3.2 和仓库里现在的逐个文件一样。
+// 平时（mavenLocal、本仓库的 demo）照旧用工程依赖；带 -PcentralRelease 往中央仓库发的时候，这两项换成
+// 中央仓库上已有的那一版（assetsPublishedVersion），不然 core-all 的 POM 会去引一个不存在的 bs-assets-icons:<新版本号>。
 dependencies {
   api project(':core')
   api project(':assets-skin')
-  api project(':assets-emoji')
-  api project(':assets-icons')
+  if (project.hasProperty('centralRelease')) {
+    api "cn.pingyuanren:bs-assets-emoji:$assetsPublishedVersion"
+    api "cn.pingyuanren:bs-assets-icons:$assetsPublishedVersion"
+  } else {
+    api project(':assets-emoji')
+    api project(':assets-icons')
+  }
 }
 
 ext.publishArtifactId  = 'bs-ui-core-all'
 ext.publishDescription = 'bs-ui: core + all assets bundled (drop-in; aggregates bs-assets-*)'
+ext.publishToCentral = true      // 往 Maven Central 打 bundle 的时候把这个模块算进去（icon / emoji 两个资源模块不写：它们不重发）
 apply from: "$rootDir/gradle/publish.gradle"

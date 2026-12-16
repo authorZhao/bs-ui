@@ -26,6 +26,7 @@ test {
 // 发布配置（发布到 mavenLocal；远程仓库见 gradle/publish.gradle 的注释段）
 ext.publishArtifactId  = 'bs-ui-res'
 ext.publishDescription = 'bs-ui: resource encryption/pak toolkit (BPK1, ChaCha20, PakBootstrap)'
+ext.publishToCentral = true      // 往 Maven Central 打 bundle 的时候把这个模块算进去（icon / emoji 两个资源模块不写：它们不重发）
 apply from: "$rootDir/gradle/publish.gradle"
 
 // 从 core 迁入的 3 个 verification task（与被验证代码同模块）

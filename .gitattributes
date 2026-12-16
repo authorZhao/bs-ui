@@ -1,0 +1,4 @@
+# shell 脚本一律 LF：换成 CRLF 的话，Linux / macOS 上的 bash 跑不了（deploy/publish-central.sh）
+*.sh text eol=lf
+# SPI 注册文件也保持 LF（teavm 的反射规则、类替换规则靠它登记）
+META-INF/services/** text eol=lf

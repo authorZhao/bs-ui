@@ -215,4 +215,6 @@ docs/ask.md
 export/
 saves/
 d3a/
-deploy
+# deploy/ 是 Web 版产物的目录，不进仓库；只有发布脚本例外
+deploy/*
+!deploy/publish-central.sh

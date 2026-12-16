@@ -20,6 +20,7 @@ dependencies {
 // 发布配置（发布到 mavenLocal；远程仓库见 gradle/publish.gradle 的注释段）
 ext.publishArtifactId  = 'bs-ui-core'
 ext.publishDescription = 'bs-ui: Bootstrap-style UI components for libGDX (core library)'
+ext.publishToCentral = true      // 往 Maven Central 打 bundle 的时候把这个模块算进去（icon / emoji 两个资源模块不写：它们不重发）
 apply from: "$rootDir/gradle/publish.gradle"
 
 // 注意：packResources（产出 assets.pak）不放 core，而放消费模块（lwjgl3/teavm）。
