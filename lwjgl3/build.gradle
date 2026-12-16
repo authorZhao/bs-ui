@@ -80,7 +80,8 @@ tasks.register('packResources', JavaExec) {
   dependsOn ':bs-res:classes'
   classpath = project(':bs-res').sourceSets.main.runtimeClasspath
   mainClass = 'cn.pingyuanren.bs.res.PakPacker'
-  args = [pakFile.absolutePath,
+  // -ttf：把 TTF 也收进 pak。皮肤是代码建的（MySkin），运行期要从 TTF 增量生成字体，不带这个开关可执行 jar 一启动就找不到字体
+  args = ['-ttf', pakFile.absolutePath,
           skinDir.absolutePath, 'cn/pingyuanren/bs/ui/skin',
           emojiDir.absolutePath, 'cn/pingyuanren/bs/ui/emoji',
           iconsDir.absolutePath, 'cn/pingyuanren/bs/ui/icons',

@@ -8,27 +8,23 @@ eclipse.project.name = appName + "-teavm"
 
 // 字节码版本由根 build.gradle 统一配：本模块 25；跨平台库 common / core / bs-res 是 17
 
+// gdx-teavm / TeaVM / slf4j 的版本和 gdx-md 一致（2026-12-16）：gdxTeaVMVersion=15de980-SNAPSHOT、teaVMVersion=0.17.0。
+// TeaVM 0.17 的反射规则、类替换走扩展 SPI：BsReflectionPolicy / BsSubstitutionPolicy，经 META-INF/services 注册。
 dependencies {
   implementation "com.badlogicgames.gdx:gdx-box2d-gwt:$gdxVersion"
-  implementation("com.github.xpenatan.gdx-teavm:backend-web:$gdxTeaVMVersion"){
-    exclude group: 'org.slf4j', module: 'slf4j-api'
-  }
-  implementation "com.github.xpenatan.gdx-teavm:gdx-freetype-teavm:$gdxTeaVMVersion"
-//  implementation "org.teavm:teavm-classlib:$teaVMVersion"
-//  implementation "org.teavm:teavm-core:$teaVMVersion"
-//  implementation "org.teavm:teavm-jso-apis:$teaVMVersion"
-//  implementation "org.teavm:teavm-jso-impl:$teaVMVersion"
-//  implementation "org.teavm:teavm-jso:$teaVMVersion"
-//  implementation "org.teavm:teavm-tooling:$teaVMVersion"
-  implementation(project(':demo')) {
-    // TeaVM 目标里官方 slf4j-api 的 LoggerFactory.<clinit> 会因调用
-    // SecurityManager.getClassContext / ClassLoader.getResources /
-    // LinkedBlockingQueue 等 JVM 原生 API 而崩。
-    // 本模块自带最小 org.slf4j 替换（src/main/java/org/slf4j/**），
-    // 故从传递依赖里剔除官方 slf4j-api，避免类路径冲突。
-    exclude group: 'org.slf4j', module: 'slf4j-api'
-  }
+  implementation "com.github.xpenatan.gdx-teavm:backend-web:$gdxTeaVMVersion"
+  // gdx-freetype 的 Web 实现：皮肤是代码建的（MySkin），字体在浏览器里靠 freetype.js 按需增量生成
+  implementation "com.github.xpenatan.gdx-teavm:gdx-freetype-web:$gdxTeaVMVersion"
+  implementation project(':demo')
+  // slf4j 用真 jar（Logger 等 API 原样）；LoggerFactory 经 BsSubstitutionPolicy 换成 log.TLoggerFactory
+  //（官方 LoggerFactory.<clinit> 要走 ServiceLoader 找 provider，TeaVM 类库没有）。
+  // 以前是这个模块自带一份 org.slf4j 桩、再把官方 jar 从传递依赖里剔掉；现在同 gdx-md，不剔了。
+  implementation "org.slf4j:slf4j-api:$slf4jVersion"
+}
 
+// TeaVM 不清理 dist：上一次的产物会残留（资源清单、旧资源）→ 每次转译前先删（同 gdx-md 的 teavm/build.gradle）
+tasks.matching { it.name in ["buildRelease", "buildDebug", "runRelease", "runDebug", "releasePak"] }.configureEach {
+  doFirst { delete(layout.buildDirectory.dir("dist").get().asFile) }
 }
 
 tasks.register("runRelease", JavaExec) {
@@ -74,10 +70,11 @@ build.dependsOn buildRelease
 
 // ---- releasePak：发布线上版（资源打进 assets.pak，单文件 HTTP + 后续加密）----
 // 原 buildRelease/runRelease/runDebug 不动——开发走散列资源（改了即生效、免打包）。
-// releasePak 才打包：packResources 产出 assets.pak，TeaVMBuilder 以 "pak" 参数只列 assets.pak。
-// packResources 产出 assets.pak；releasePak 把它的绝对路径通过 -Dbs.pak.file 传给 TeaVMBuilder，
-// TeaVMBuilder 用 new AssetFileHandle(绝对路径)（FileType.Absolute，disk 方式）让 gdx-teavm 直接读文件拷进 dist。
-// （Classpath 方式 gdx-teavm 没识别到 assets.pak，故改用绝对路径。）
+// releasePak 才打包：packResources 产出 assets.pak；releasePak 把它的绝对路径通过 -Dbs.pak.file 传给 TeaVMBuilder，
+// TeaVMBuilder 以 "pak" 参数把这个文件当成一个普通资源交给 gdx-teavm（new AssetFileHandle(文件)）：它自己拷进
+// build/dist/webapp/assets/ 并编进随 app.wasm 走的资源清单，启动时预加载，PakBootstrap 才能经 internal("assets.pak") 读到。
+// （gdx-teavm 15de980-SNAPSHOT 起资源清单编在 wasm 里、不落 preload.txt，拷资源也认单个文件了——
+//   以前"任务里自己拷包、再往 preload.txt 补一行"的做法不灵了，2026-12-16 换成现在这样。）
 def pakDir = file("${buildDir}/pak")
 def pakFile = file("${pakDir}/assets.pak")
 tasks.register("packResources", JavaExec) {
@@ -86,7 +83,8 @@ tasks.register("packResources", JavaExec) {
   dependsOn ':bs-res:classes'
   classpath = project(':bs-res').sourceSets.main.runtimeClasspath
   mainClass = 'cn.pingyuanren.bs.res.PakPacker'
-  args = [pakFile.absolutePath,
+  // -ttf：同 lwjgl3/build.gradle 的 packResources——皮肤是代码建的，运行期要 TTF
+  args = ['-ttf', pakFile.absolutePath,
           project(':assets-skin').file('src/main/resources/cn/pingyuanren/bs/ui/skin').absolutePath, 'cn/pingyuanren/bs/ui/skin',
           project(':assets-emoji').file('src/main/resources/cn/pingyuanren/bs/ui/emoji').absolutePath, 'cn/pingyuanren/bs/ui/emoji',
           project(':assets-icons').file('src/main/resources/cn/pingyuanren/bs/ui/icons').absolutePath, 'cn/pingyuanren/bs/ui/icons',
@@ -108,16 +106,14 @@ tasks.register("releasePak", JavaExec) {
   mainClass.set(project.mainClassName)
   setClasspath(sourceSets.main.runtimeClasspath)
   args += ["pak"]
+  systemProperty 'bs.pak.file', pakFile.absolutePath
   doLast {
-    // 不靠 gdx-teavm 的 addAssets（copyDirectory 对单文件直接跳过）——直接把 assets.pak 拷进成品
-    // assets 目录 build/dist/webapp/assets/，并在 preload 清单补一行（同目录的 preload.txt），
-    // 让 gdx-teavm 启动时预加载它，PakBootstrap 才能经 internal("assets.pak") 读到。
-    def distAssets = file("${buildDir}/dist/webapp/assets")
-    def pakTarget = new File(distAssets, "assets.pak")
-    pakTarget.bytes = pakFile.bytes
-    def preload = new File(distAssets, "preload.txt")
-    preload.append("i:b:/assets.pak:${pakTarget.length()}:1${System.lineSeparator()}")
-
+    // 只核对：包得在成品的 assets 目录里（是 TeaVMBuilder 交 gdx-teavm 拷的，这儿不拷）
+    def pakTarget = file("${buildDir}/dist/webapp/assets/assets.pak")
+    if (!pakTarget.exists() || pakTarget.length() != pakFile.length()) {
+      throw new GradleException("assets.pak 没进 Web 成品（${pakTarget}）；看 TeaVMBuilder 的 pak 那一段")
+    }
+    println "[releasePak] assets.pak 已进成品：${pakTarget}（${pakTarget.length()} 字节）"
   }
 }
 

@@ -76,6 +76,8 @@ Public License 2.0 之范围内**。如再分发，请遵守对应协议（多�
    - 协议：MIT 相容（SLF4J 为 MIT）
    - 文件：lwjgl3 模块 cn/pingyuanren/log/jul/* 等
    - 说明：用于桌面端将 java.util.logging 桥接到 SLF4J。
+   - 2026-12-16 起 TeaVM/Web 端不再自带 org.slf4j 桩：slf4j-api 用真 jar，只有 LoggerFactory 在转译时
+     被替换成自己的 TLoggerFactory（本模块源码，MIT 不涉及）。
 
 3. libGDX LWJGL3 后端片段
    - 来源：libGDX（com.badlogic.gdx.backends.lwjgl3）
@@ -86,15 +88,15 @@ Public License 2.0 之范围内**。如再分发，请遵守对应协议（多�
 四、引用的开源依赖（构建期依赖，未拷入源码）
 ================================================================================
 
-  - libGDX 1.14.1                      https://libgdx.com/                                  Apache 2.0
+  - libGDX 1.14.2                      https://libgdx.com/                                  Apache 2.0
     （gdx / gdx-freetype / gdx-backend-lwjgl3 / gdx-tools / gdx-box2d-gwt）
-  - gdx-teavm 1.5.6                    https://github.com/xpenatan/gdx-teavm               Apache 2.0
-    （backend-web / gdx-freetype-teavm）
+  - gdx-teavm 15de980-SNAPSHOT         https://github.com/xpenatan/gdx-teavm               Apache 2.0
+    （backend-web / gdx-freetype-web；TeaVM 0.17.0，与 gdx-md 同版本）
   - Apache Batik 1.19                  https://xmlgraphics.apache.org/batik/               Apache 2.0
     （batik-all，iconpkg 工具用于 SVG→PNG/atlas）
-  - Lombok 1.18.42                     https://projectlombok.org/                          MIT
-  - SLF4J 2.0.16                       http://www.slf4j.org/                               MIT
-  - Fastjson2 2.0.64                   https://github.com/alibaba/fastjson2                Apache 2.0
+  - Lombok 1.18.48                     https://projectlombok.org/                          MIT
+  - SLF4J 2.0.20                       http://www.slf4j.org/                               MIT
+  - Fastjson2 2.0.66                   https://github.com/alibaba/fastjson2                Apache 2.0
 
 设计参考（非运行时依赖）：
   - VISUI  https://github.com/kotcrab/vis-ui  —— 仅 API 设计灵感（全局 Skin 门面风格），未引入为依赖

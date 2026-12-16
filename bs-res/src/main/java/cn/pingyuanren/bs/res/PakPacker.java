@@ -27,9 +27,10 @@ import java.util.stream.Collectors;
  * 目录不可枚举的问题。每个 {@code (dir, prefix)} 对：dir 下（扁平）的每个文件，
  * 逻辑路径 = {@code prefix.isEmpty() ? name : prefix + "/" + name}。</p>
  *
- * <p>用法：{@code PakPacker <outputFile> <dir1> <prefix1> [<dir2> <prefix2> ...]}。
- * 例如把 skin/emoji/icons/demo-i18n 四处资源打成一个 pak。跳过 {@code .ttf}
- *（25MB 字体，烘焙路径不用）。P2 用 {@link IdentityCipher}、不压缩；P3 换 cipher + 开压缩。</p>
+ * <p>用法：{@code PakPacker [-ttf] <outputFile> <dir1> <prefix1> [<dir2> <prefix2> ...]}。
+ * 例如把 skin/emoji/icons/demo-i18n 四处资源打成一个 pak。缺省跳过 {@code .ttf}（25MB 字体，烘焙路径不用）；
+ * 带开头的 {@code -ttf} 就把它收进来——<b>皮肤用代码建的（MySkin 那条路）运行期要从 TTF 增量生成字体，带资源包的程序必须带这个开关</b>
+ * （2026-12-16：bs-ui 自己的可执行 jar 和 Web 线上包都带上）。P2 用 {@link IdentityCipher}、不压缩；P3 换 cipher + 开压缩。</p>
  *
  * @author authorZhao
  * @since 2026-07-20
@@ -37,8 +38,11 @@ import java.util.stream.Collectors;
 public final class PakPacker {
 
     public static void main(String[] args) throws IOException {
+        // 开头的 -ttf：把 .ttf 也收进 pak（缺省跳过）
+        boolean includeTtf = args.length > 0 && "-ttf".equals(args[0]);
+        if (includeTtf) args = Arrays.copyOfRange(args, 1, args.length);
         if (args.length < 3 || ((args.length - 1) & 1) != 0) {
-            System.err.println("用法: PakPacker <outputFile> <dir1> <prefix1> [<dir2> <prefix2> ...]");
+            System.err.println("用法: PakPacker [-ttf] <outputFile> <dir1> <prefix1> [<dir2> <prefix2> ...]");
             System.exit(2);
         }
         File out = new File(args[0]);
@@ -53,7 +57,7 @@ public final class PakPacker {
                 System.err.println("[PakPacker] ⚠ 跳过不存在的目录: " + dir);
                 continue;
             }
-            File[] files = dir.listFiles(f -> f.isFile() && !f.getName().endsWith(".ttf"));
+            File[] files = dir.listFiles(f -> f.isFile() && (includeTtf || !f.getName().endsWith(".ttf")));
             if (files == null) continue;
             Arrays.sort(files, Comparator.comparing(File::getName)); // 确定性顺序
             // 检测子目录：PakPacker 是扁平扫描（不递归），子目录里的文件会被忽略

@@ -43,10 +43,12 @@ dependencies {
 `PakPacker` 的用法（`bs-ui-res` 内置的 main）：
 
 ```
-PakPacker <outputFile> <dir1> <prefix1> [<dir2> <prefix2> ...]
+PakPacker [-ttf] <outputFile> <dir1> <prefix1> [<dir2> <prefix2> ...]
 ```
 
-- `<dirN> <prefixN>` 成对出现：把 `dirN` 目录下的文件（**扁平扫描、不递归**，跳过 `.ttf`）按 `prefixN/文件名` 收进 pak；
+- `<dirN> <prefixN>` 成对出现：把 `dirN` 目录下的文件（**扁平扫描、不递归**；缺省跳过 `.ttf`）按 `prefixN/文件名` 收进 pak；
+- 开头的 `-ttf`：把 `.ttf` 也收进 pak。**皮肤用代码建的（字体运行期从 TTF 增量生成）必须带这个开关**，不然程序一启动就报找不到字体；
+  用烘焙好的位图字体的不用带（TTF 有 25 MB）；
 - 多组可一次打完；文本类（`.json/.atlas/.fnt/.properties/.txt` 等）自动 **DEFLATE 压缩后再加密**，PNG 等已压缩文件原样加密；
 - 每次构建随机 salt，密文随构建变化。
 
@@ -137,7 +139,8 @@ tasks.register('distApp', Jar) {
 
 ## 六、限制与注意
 
-- **`PakPacker` 扁平扫描不递归**、跳过 `.ttf`（ttf 应在构建期烘焙成 `.fnt` + PNG 页再进 pak）；
+- **`PakPacker` 扁平扫描不递归**；缺省跳过 `.ttf`（烘焙路径用 `.fnt` + PNG 页）。皮肤用代码建的时候运行期要 TTF，得带 `-ttf` 开关
+  （bs-ui 自己的可执行 jar 和 Web 线上包从 2026-12-16 起都带）；
 - pak 内资源**只读**（`PakFileHandle` 是内存/文件只读视图）；
 - 加密强度为**混淆级**：密钥在客户端代码里，防"5 秒扒素材"，不防逆向；
 - `wasmCrypt`（app.wasm 加密）为实验特性，浏览器端解密未充分实测；
