@@ -50,9 +50,12 @@ public static void main(String[] args) {
 
 ---
 
-## 二、Skin 初始化：推荐三步法（注入自定义字体）
+## 二、Skin 初始化：三步法（加载 JSON 皮肤时注入自定义字体）
 
-`BsUI.init()` 用的是项目自带字体（霞鹜文楷）。**当你想换成自己的字体时**，用下面这套推荐流程——这也是本项目最核心的用法：
+> 💡 **真实项目推荐用代码建皮肤**，不走这一节：不加载皮肤文件，字体从一份 TTF 按需增量生成、不用给字符表。
+> 见 [custom-skin-from-code.md](./custom-skin-from-code.md)。下面讲的是「手里有 JSON 皮肤文件」的时候怎么做。
+
+`BsUI.init()` 用的是项目自带字体（霞鹜文楷）。**加载皮肤文件、想换成自己的字体时**，用下面这套流程：
 
 ```java
 // skinCp 是皮肤资源的 classpath 路径（指向 .json 文件）
@@ -228,8 +231,8 @@ public class MyApp extends Game {
 ## 五、切换主题
 
 ```java
-BsUI.setTheme("dark");                      // 切到已注册的 dark 主题
-// 或者
+BsUI.setTheme("bs-dark");                    // 按名字切。名字是登记的时候起的：BsUI.init() 登记的是 "bs-dark" / "bs-light" / "bs-admin"
+// 或者不用记名字：
 BsUI.setTheme(BsDarkTheme.INSTANCE);
 ```
 
@@ -295,11 +298,27 @@ dependencies {
 }
 ```
 
-`bs-assets-skin` / `bs-assets-icons` / `bs-assets-emoji` 是三个**纯资源 jar**（本项目自用的皮肤、图标、emoji 烘焙产物）。真实项目通常**体积敏感、品牌定制**，自带资源才是常态。`core` 本身内置了三套默认皮肤（light/dark/admin），所以只引 core 也能直接 `BsUI.init()` 跑起来；下面讲怎么把默认资源整体换成你自己的。
+`bs-assets-skin` / `bs-assets-icons` / `bs-assets-emoji` 是三个**纯资源 jar**（本项目自用的皮肤、图标、emoji 烘焙产物）。真实项目通常**体积敏感、品牌定制**，自带资源才是常态。三套烘焙皮肤在 `bs-assets-skin` 里，引了它就能直接 `BsUI.init()` 跑起来；下面讲怎么把默认资源整体换成你自己的。
 
 ### 1. 用自己的皮肤 + 字体（替代 bs-assets-skin）
 
-用第二节的「三步法」，把 json 指向你自己的皮肤文件即可（json + atlas + png 放你自己项目的 assets）：
+**推荐：用代码建皮肤，不加载皮肤文件。** 一份 TTF、不给字符表，字体按需增量生成；组件样式由 bs-ui 程序化生成，一张图都不用：
+
+```java
+// 随包带的字体走 internal；系统字体走 absolute("C:/Windows/Fonts/msyh.ttc")
+FileHandle ttf = Gdx.files.internal("fonts/MyFont.ttf");
+BsUI.registerTheme("light", BsLightTheme.INSTANCE, MySkin.build(BsLightTheme.INSTANCE, ttf));
+BsUI.registerTheme("dark",  BsDarkTheme.INSTANCE,  MySkin.build(BsDarkTheme.INSTANCE, ttf));
+BsUI.setTheme("dark");
+Skin skin = BsUI.getSkin();                                   // 组件照常从这儿取
+```
+
+`MySkin` 是你自己工程里一个几十行的类。完整的、能直接跑的例子（皮肤类 + 应用 + 启动器，仓库里就是 `CodeSkinLauncher`）
+见 **[custom-skin-from-code.md](./custom-skin-from-code.md)**；gdx-md 和本项目的 `BsControlsLauncher` / `BsSkinLauncher` 用的都是这个做法。
+桌面端别忘了 freetype 的 natives：`implementation "com.badlogicgames.gdx:gdx-freetype-platform:<libGDX 版本>:natives-desktop"`。
+
+**备选：保留 JSON 皮肤文件**（比如美术用 Skin Composer 调过的皮肤）。用第二节的「三步法」，把 json 指向你自己的皮肤文件即可
+（json + atlas + png 放你自己项目的 assets）：
 
 ```java
 public class MyApp extends Game {
@@ -378,7 +397,7 @@ BsIcon.dispose();
 
 ### 4. 什么都不想换？
 
-那就 `BsUI.init()` + 三资源包聚合依赖一步到位（等同本项目 demo 的用法）：
+那就 `BsUI.init()` + 三资源包聚合依赖一步到位（这条是给想直接用自带烘焙皮肤的项目；本项目自己的演示 2026-12-16 起改走代码建皮肤了）：
 
 ```groovy
 implementation 'cn.pingyuanren:bs-ui-core-all:0.3.2'   // core + skin + icons + emoji

@@ -17,14 +17,11 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
-import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
-import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.viewport.ScreenViewport;
-import cn.pingyuanren.bs.ui.BsSkin;
 import cn.pingyuanren.bs.demo.BsControlsSkinScreen;
 import cn.pingyuanren.bs.demo.BsControlsTestScreen;
 import cn.pingyuanren.bs.i18n.BsI18n;
@@ -32,30 +29,25 @@ import cn.pingyuanren.bs.ui.*;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
-import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
-
 /**
- * Bs 控件测试 App（V2：主题切换走 setScreen 重建）。
+ * Bs 皮肤 / 主题演示 App（V2：主题切换走 setScreen 重建）。
+ *
+ * <p><b>皮肤是代码建的</b>（2026-12-16，照 gdx-md 的做法，见 {@link MySkin}）：不调 {@code BsUI.init()}、不加载烘焙好的皮肤文件，
+ * 字体从 TTF 按需增量生成（{@link cn.pingyuanren.bs.ui.BsFonts#incremental}，不用字符表），样式由 bs-ui 程序化生成。
+ * {@code assets-skin} 里真正用到的只有那份 TTF；下面的 {@code charsPath()} 那几个是给"导出皮肤"的工具用的，启动的时候不读。</p>
  *
  * <p><b>资源生命周期</b>：</p>
  * <ul>
- *   <li>{@link #fonts}：应用级字体池，跨主题复用，应用退出才释放</li>
- *   <li>{@link #skin}：每次切主题重建一份（含主题色 + drawable + style）</li>
- *   <li>{@link #overlayStage}：旋转器专用 stage，独立于 screen，切主题时也活着</li>
+ *  <li>字体：{@link MySkin#font} 的缓存，几套皮肤共用，应用退出才放（{@link MySkin#disposeFonts()}）</li>
+ *  <li>{@link #skin}：一套主题一份（三套启动时就都建好），切主题只是换一下当前指向</li>
+ *  <li>{@link #overlayStage}：旋转器专用 stage，独立于 screen，切主题时也活着</li>
  * </ul>
  *
  * <p><b>主题切换流程</b>（{@link #applyTheme(BsTheme)}）：</p>
  * <ol>
  *   <li>显示旋转器 overlay</li>
- *   <li>下一帧（postRunnable）：用新主题创建新 skin，绑定字体池</li>
- *   <li>新建 screen，game.setScreen（旧 screen 暂存）</li>
+ *   <li>下一帧（postRunnable）：当前皮肤换成新主题那套，新建 screen，game.setScreen（旧 screen 暂存）</li>
  *   <li>oldScreen.dispose()（释放 actor 对旧 drawable 的引用）</li>
- *   <li>从 oldSkin 移除字体引用（防止 skin.dispose 误删字体）</li>
- *   <li>oldSkin.dispose()（释放 Texture）</li>
  *   <li>隐藏旋转器</li>
  * </ol>
  * @author authorZhao
@@ -68,6 +60,9 @@ public class BsSkinApp extends Game {
     private static final String TTF = SKIN_CP + "/LXGWWenKaiScreen.ttf";
     private static final String CHARS = SKIN_CP + "/chinese.txt";
     private static final String CHARS_COMMON = SKIN_CP + "/common.txt";
+
+    /** 启动时建好的三套主题（登记的顺序：Light / Dark / Admin；当前主题另见 {@link #currentTheme}）。 */
+    private static final BsTheme[] THEMES = {BsLightTheme.INSTANCE, BsDarkTheme.INSTANCE, BsAdminTheme.INSTANCE};
 
     /** 导出皮肤时复用的 TTF 文件 classpath 路径。 */
     public String ttfPath() { return TTF; }
@@ -111,42 +106,18 @@ public class BsSkinApp extends Game {
      * 返回 skin 里 {@code default} 字体的实际字号（px）。
      * 用于导出对话框的「独立烘焙 default-font」：让用户改了默认字号代码后，
      * 导出端能正确生成 default-font 配置（不再写死复用 md）。
-     * <p>默认返回 18（与 BsControlsTestApp 启动时 generateFont(chars, 18) 一致）；
-     * 用户改字号后请在子类覆盖此方法返回真实值。</p>
+     * <p>默认返回 18（与 {@link MySkin#DEFAULT_SIZE} 一致）；改了默认字号的话，这儿也要跟着改。</p>
      */
     public int defaultFontSize() {
-        return 18;
+        return MySkin.DEFAULT_SIZE;
     }
 
     @Getter
     private Skin skin;
 
-    /** 4 档字号定义（suffix → size）。 */
-    private static final String[][] FONT_SIZES = {
-            {"sm", "14"},
-            {"md", "18"},
-            {"lg", "24"},
-            {"xl", "32"},
-    };
-
-    /** 应用级字体池（跨主题复用，不随 skin dispose）。 */
-    @Getter
-    private final Map<String, BitmapFont> fonts = new HashMap<>();
-
-    /** 当前主题（默认 Light）。 */
+    /** 当前主题（默认 Dark）。 */
     @Getter
     private BsTheme currentTheme = BsDarkTheme.INSTANCE;
-
-    /** 字符集（启动时加载，分帧生成字体复用）。 */
-    private String chars;
-
-    /** 字体加载完成回调（全部完成时触发）。 */
-    public interface FontsReadyListener { void onFontsReady(); }
-    private FontsReadyListener fontsReadyListener;
-    public void setFontsReadyListener(FontsReadyListener l) { this.fontsReadyListener = l; }
-
-    /** 已加载完成的字号数（业务方可轮询）。 */
-    private volatile int loadedCount = 0;
 
     /** 旋转器专用 stage（独立于 screen，切主题时也活着）。 */
     private Stage overlayStage;
@@ -157,18 +128,22 @@ public class BsSkinApp extends Game {
 
     @Override
     public void create() {
-        cn.pingyuanren.bs.res.PakBootstrap.init(); // 资源 pak 加解密（必须在 BsUI.init 之前；无 pak 时自动跳过）
-        log.info("BsControlsTest init: 同步加载 default 字体 + 分帧预热 4 档字号");
-        BsUI.init();
+        cn.pingyuanren.bs.res.PakBootstrap.init(); // 资源 pak 加解密（要在读 TTF 之前；无 pak 时自动跳过）
         BsI18n.addBundle("cn/pingyuanren/bs/demo/i18n/");
         BsI18n.init();
-        log.info("BsControlsTest 所有主题皮肤加载完毕");
+        log.info("BsSkinApp: 代码建皮肤——不加载烘焙好的皮肤文件，字体从 TTF 按需增量生成");
         long t0 = System.currentTimeMillis();
+
+        // ① 三套主题的皮肤：都是 MySkin.build 代码建的，字体共用 MySkin 里那一份缓存
+        FileHandle ttf = Gdx.files.internal(TTF);
+        for (BsTheme theme : THEMES) {
+            BsUI.registerTheme(theme.name(), theme, MySkin.build(theme, ttf));
+        }
+        log.info("{} 套皮肤建好，耗时 {}ms", THEMES.length, System.currentTimeMillis() - t0);
+
+        // ② 当前主题：缺省 Dark。登记的第一套是 Light（BsUI 把它当当前），所以切一下；这会儿还没有监听器，不会重建界面
         BsUI.setTheme(currentTheme);
         skin = BsUI.getSkin();
-
-        var fontCache = BsSkin.getFontCache(skin);
-        fonts.putAll(fontCache);
 
         // ③ 旋转器 overlay stage（独立）
         overlayStage = new Stage(new ScreenViewport(), new BsQuadBatch());
@@ -177,7 +152,7 @@ public class BsSkinApp extends Game {
         // ④ 立即进入测试台
         setScreen(new BsControlsSkinScreen(this));
 
-        // ⑥ 监听主题切换（外部调 BsUI.setTheme 时触发）
+        // ⑤ 监听主题切换（外部调 BsUI.setTheme 时触发）
         BsUI.get().addOnThemeChangeListener(theme ->
                 Gdx.app.postRunnable(() -> applyTheme(theme)));
     }
@@ -240,14 +215,15 @@ public class BsSkinApp extends Game {
         // 半透明遮罩
         loadingOverlay.setBackground(new com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable(
                 makeSolidTexture(new Color(0, 0, 0, 0.5f))));
-        // "切换主题中..." + 旋转点
+        // 切换主题中... + 旋转点
+        FileHandle ttf = Gdx.files.internal(TTF);
         Label label = new Label(BsI18n.get("app.switching_theme"), new Label.LabelStyle(
-                fonts.get("default"), Color.WHITE));
+                MySkin.font(ttf, MySkin.DEFAULT_SIZE), Color.WHITE));
         loadingOverlay.add(label).padBottom(20).row();
         // 旋转点（3 个圆点循环 alpha）
         Table dots = new Table();
         for (int i = 0; i < 3; i++) {
-            Label dot = new Label("•", new Label.LabelStyle(fonts.get("font-xl"), Color.WHITE));
+            Label dot = new Label("•", new Label.LabelStyle(MySkin.font(ttf, 32), Color.WHITE));
             dot.setName("dot-" + i);
             dots.add(dot).pad(4);
         }
@@ -305,8 +281,9 @@ public class BsSkinApp extends Game {
     @Override
     public void dispose() {
         super.dispose();
-        BsUI.registeredSkins().forEach(Skin::dispose);
-        BsSkin.disposeFontCache();
+        // 先放皮肤、再放字体：皮肤放的时候先把共用的字体从自己身上摘出去（MySkin.dispose），字体留到最后
+        for (Skin s : BsUI.registeredSkins()) s.dispose();
+        MySkin.disposeFonts();
         cn.pingyuanren.bs.ui.BsIcon.dispose();
         if (overlayStage != null) overlayStage.dispose();
         BsUI.dispose();

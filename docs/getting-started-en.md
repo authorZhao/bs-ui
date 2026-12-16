@@ -50,9 +50,13 @@ public static void main(String[] args) {
 
 ---
 
-## 2. Skin Init: The Recommended 3-Step Flow (injecting a custom font)
+## 2. Skin Init: the 3-Step Flow (injecting a custom font when loading JSON skins)
 
-`BsUI.init()` uses the project's bundled font (LXGW WenKai). **When you want to swap in your own font**, use the recommended flow below — this is the most central usage of this project:
+> 💡 **For real projects, building the skin in code is the recommended way** — skip this section: no skin files to load, fonts are generated
+> incrementally from a single TTF, no character set needed. See [custom-skin-from-code-en.md](./custom-skin-from-code-en.md).
+> What follows is for when you have JSON skin files in hand.
+
+`BsUI.init()` uses the project's bundled font (LXGW WenKai). **When you load skin files and want to swap in your own font**, use this flow:
 
 ```java
 // skinCp is the classpath path of the skin resources (pointing to the .json file)
@@ -229,8 +233,8 @@ public class MyApp extends Game {
 ## 5. Switching Themes
 
 ```java
-BsUI.setTheme("dark");                      // switch to the registered "dark" theme
-// or
+BsUI.setTheme("bs-dark");                    // switch by name. The name is the one used at registration: BsUI.init() registers "bs-dark" / "bs-light" / "bs-admin"
+// or, without remembering names:
 BsUI.setTheme(BsDarkTheme.INSTANCE);
 ```
 
@@ -296,11 +300,29 @@ dependencies {
 }
 ```
 
-`bs-assets-skin` / `bs-assets-icons` / `bs-assets-emoji` are three **pure resource jars** (this project's own baked skin, icons, and emoji). Real projects are usually size-sensitive and brand-customized — your own resources are the norm. `core` itself bundles the three default themes (light/dark/admin), so with core alone `BsUI.init()` already works; this section shows how to replace the bundled resources with your own.
+`bs-assets-skin` / `bs-assets-icons` / `bs-assets-emoji` are three **pure resource jars** (this project's own baked skin, icons, and emoji). Real projects are usually size-sensitive and brand-customized — your own resources are the norm. The three baked skins live in `bs-assets-skin`; with it on the classpath `BsUI.init()` just works. This section shows how to replace the bundled resources with your own.
 
 ### 1. Your own skin + fonts (instead of bs-assets-skin)
 
-Use the 3-step flow from section 2, pointing the json at your own skin files (json + atlas + png live in your project's assets):
+**Recommended: build the skin in code, without loading skin files.** One TTF, no character set — fonts are generated incrementally as needed;
+the component styles are generated programmatically by bs-ui, without a single image:
+
+```java
+// a bundled font goes through internal; a system font through absolute("C:/Windows/Fonts/msyh.ttc")
+FileHandle ttf = Gdx.files.internal("fonts/MyFont.ttf");
+BsUI.registerTheme("light", BsLightTheme.INSTANCE, MySkin.build(BsLightTheme.INSTANCE, ttf));
+BsUI.registerTheme("dark",  BsDarkTheme.INSTANCE,  MySkin.build(BsDarkTheme.INSTANCE, ttf));
+BsUI.setTheme("dark");
+Skin skin = BsUI.getSkin();                                   // components take it from here as usual
+```
+
+`MySkin` is a small class (a few dozen lines) in your own project. A complete, runnable example (skin class + application + launcher —
+`CodeSkinLauncher` in this repository) is in **[custom-skin-from-code-en.md](./custom-skin-from-code-en.md)**;
+gdx-md and this project's `BsControlsLauncher` / `BsSkinLauncher` all work this way.
+On the desktop, do not forget the freetype natives: `implementation "com.badlogicgames.gdx:gdx-freetype-platform:<libGDX version>:natives-desktop"`.
+
+**Alternative: keep JSON skin files** (for example a skin an artist tuned in Skin Composer). Use the 3-step flow from section 2, pointing the json
+at your own skin files (json + atlas + png live in your project's assets):
 
 ```java
 public class MyApp extends Game {
@@ -379,7 +401,8 @@ Two limitations to know:
 
 ### 4. Don't want to replace anything?
 
-Then `BsUI.init()` plus the aggregate dependency gives you everything at once (same as this project's demo):
+Then `BsUI.init()` plus the aggregate dependency gives you everything at once (this is for projects that want the bundled baked skins as they are;
+this project's own demos switched to code-built skins on 2026-12-16):
 
 ```groovy
 implementation 'cn.pingyuanren:bs-ui-core-all:0.3.2'   // core + skin + icons + emoji

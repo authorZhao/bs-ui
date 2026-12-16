@@ -4,7 +4,7 @@
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  *
  * Project home: https://github.com/authorZhao/bs-ui
  */
@@ -13,34 +13,42 @@ package cn.pingyuanren.bs.winsettings;
 
 import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
-import com.badlogic.gdx.utils.ObjectMap;
+import cn.pingyuanren.bs.game.MySkin;
 import cn.pingyuanren.bs.i18n.BsI18n;
+import cn.pingyuanren.bs.ui.BsAdminTheme;
 import cn.pingyuanren.bs.ui.BsDarkTheme;
 import cn.pingyuanren.bs.ui.BsLightTheme;
-import cn.pingyuanren.bs.ui.BsSkin;
+import cn.pingyuanren.bs.ui.BsTheme;
 import cn.pingyuanren.bs.ui.BsUI;
 import lombok.extern.slf4j.Slf4j;
 
-import java.util.HashSet;
-import java.util.Set;
-
 /**
- * Windows 设置（bs-ui 复刻）入口：加载烘焙 skin + Light 主题。
+ * Windows 设置（bs-ui 复刻）入口：代码建皮肤（{@link MySkin}）+ Dark 主题。
  *
- * <p>不走运行时字体生成 —— 设置界面用正常字号，烘焙 skin 的 sm/md/lg/xl 完全够用。</p>
+ * <p>2026-12-16 起和别的演示一样不加载烘焙皮肤：字体从 TTF 按需增量生成（不用字符表），
+ * 不调 {@code BsUI.init()}。</p>
  * @author authorZhao
  * @since 2026-07-16
  */
 @Slf4j
 public class WinSettingsApp extends Game {
 
+    /** bs-ui 自带的那份 TTF（在 bs-assets-skin 里）。 */
+    private static final String TTF = "cn/pingyuanren/bs/ui/skin/LXGWWenKaiScreen.ttf";
+
     @Override
     public void create() {
-        // 资源 pak 加解密（必须在 BsUI.init 之前；无 pak 时自动跳过，走明文 classpath）
+        // 资源 pak 加解密（要在读 TTF 之前；无 pak 时自动跳过，走明文 classpath）
         cn.pingyuanren.bs.res.PakBootstrap.init();
-        BsUI.init();
+
+        // 三套主题的皮肤：都是 MySkin.build 代码建的
+        FileHandle ttf = Gdx.files.internal(TTF);
+        BsUI.registerTheme(BsLightTheme.INSTANCE.name(), BsLightTheme.INSTANCE, MySkin.build(BsLightTheme.INSTANCE, ttf));
+        BsUI.registerTheme(BsDarkTheme.INSTANCE.name(), BsDarkTheme.INSTANCE, MySkin.build(BsDarkTheme.INSTANCE, ttf));
+        BsUI.registerTheme(BsAdminTheme.INSTANCE.name(), BsAdminTheme.INSTANCE, MySkin.build(BsAdminTheme.INSTANCE, ttf));
+
         // 注册 winsettings 业务翻译包（core 自带的通用 key 之外，业务专属 key 在这里）
         BsI18n.addBundle("cn/pingyuanren/bs/demo/i18n/");
         BsI18n.init();                          // i18n：加载 core + demo 业务包，默认 zh_cn
@@ -67,8 +75,9 @@ public class WinSettingsApp extends Game {
     @Override
     public void dispose() {
         super.dispose();
-        BsUI.registeredSkins().forEach(Skin::dispose);
-        BsSkin.disposeFontCache();
+        // 先放皮肤、再放字体：皮肤放的时候先把共用的字体从自己身上摘出去（MySkin.dispose），字体留到最后
+        for (Skin s : BsUI.registeredSkins()) s.dispose();
+        MySkin.disposeFonts();
         cn.pingyuanren.bs.ui.BsIcon.dispose();
         BsUI.dispose();
     }

@@ -106,8 +106,9 @@ dependencies {
 }
 ```
 
-> 💡 `bs-ui-core` 不依赖任何 `bs-assets-*`：真实项目里通常**用自己的皮肤/字体/图标**，参见
-> [docs/getting-started.md](./docs/getting-started.md) 第九节「真实项目用法」；
+> 💡 `bs-ui-core` 不依赖任何 `bs-assets-*`：真实项目里通常**用自己的皮肤/字体/图标**。皮肤建议**直接用代码建**——不加载皮肤文件，
+> 字体从一份 TTF 按需增量生成、不用给字符表（gdx-md 就是这么用的），见 [docs/custom-skin-from-code.md](./docs/custom-skin-from-code.md)；
+> 用资源包的其它讲究见 [docs/getting-started.md](./docs/getting-started.md) 第九节「真实项目用法」；
 > 需要把素材加密成单个 `assets.pak` 分发的，加 `cn.pingyuanren:bs-ui-res`，用法见
 > [docs/pak-consumer-guide.md](./docs/pak-consumer-guide.md)。
 
@@ -135,10 +136,24 @@ public class MyApp extends Game {
 Skin skin = BsUI.getSkin();
 BsButton btn = new BsButton("确定", skin,
         BsButton.Variant.PRIMARY, BsButton.Style.SOLID, BsButton.Size.MD);
-BsUI.setTheme("dark");            // 切主题，监听器回调里重建 UI
+BsUI.setTheme(BsDarkTheme.INSTANCE);   // 切主题，监听器回调里重建 UI（内置主题登记的名字是 "bs-dark"，按名字切要写全）
 ```
 
-注入自定义字体（推荐三步法）：
+**真实项目推荐：用代码建皮肤**——不加载皮肤文件，字体从一份 TTF 按需增量生成、不用给字符表：
+
+```java
+FileHandle ttf = Gdx.files.internal("fonts/MyFont.ttf");      // 自己的字体；系统字体用 Gdx.files.absolute("C:/Windows/Fonts/msyh.ttc")
+BsUI.registerTheme("light", BsLightTheme.INSTANCE, MySkin.build(BsLightTheme.INSTANCE, ttf));
+BsUI.registerTheme("dark",  BsDarkTheme.INSTANCE,  MySkin.build(BsDarkTheme.INSTANCE, ttf));
+BsUI.setTheme("dark");
+Skin skin = BsUI.getSkin();                                    // 组件照常从这儿取
+```
+
+`MySkin` 是你自己工程里一个几十行的类（字体放进皮肤 → `BsSkinFactory.augmentWithBsStyles` → 完事）。
+完整、能直接跑的例子（皮肤类 + 应用 + 启动器，仓库里就是 `CodeSkinLauncher`）见
+[docs/custom-skin-from-code.md](./docs/custom-skin-from-code.md)。
+
+加载 JSON 皮肤文件的话，注入自定义字体（三步法）：
 
 ```java
 FileHandle json = Gdx.files.internal("skins/bs-light.json");
@@ -157,6 +172,9 @@ BsUI.registerTheme("light", BsLightTheme.INSTANCE, skin);        // ③ 注册�
 git clone https://github.com/authorZhao/bs-ui.git
 cd bs-ui
 ./gradlew :lwjgl3:run     # Desktop
+
+# 「用代码建皮肤」的最小完整示例（不加载皮肤文件；-Ddemo.font=<字体文件> 换成本地字体）
+./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.CodeSkinLauncher
 ```
 
 **方式二：直接下载打好的包（GitHub Releases）** 📥
@@ -176,7 +194,8 @@ cd bs-ui
 
 > ⚠️ **Web 版提示**：首次打开需**下载约 20MB 的资源包 + wasm**，网速慢时首屏可能要等较长时间（白屏/加载页属于正常现象），请耐心等待或优先体验桌面版。
 
-> 📚 完整入门（Skin 初始化、字体全局共享、生命周期范式、用自己的资源替换自带皮肤/图标/emoji、常见错误）见 [docs/getting-started.md](./docs/getting-started.md)。
+> 📚 用代码建皮肤（推荐给真实项目）见 [docs/custom-skin-from-code.md](./docs/custom-skin-from-code.md)；
+> 完整入门（Skin 初始化、字体全局共享、生命周期范式、用自己的资源替换自带皮肤/图标/emoji、常见错误）见 [docs/getting-started.md](./docs/getting-started.md)。
 
 ## 🧱 模块结构
 

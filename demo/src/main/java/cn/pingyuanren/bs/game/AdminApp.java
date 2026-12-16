@@ -4,7 +4,7 @@
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  *
  * Project home: https://github.com/authorZhao/bs-ui
  */
@@ -13,36 +13,31 @@ package cn.pingyuanren.bs.game;
 
 import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
-import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator;
 import com.badlogic.gdx.scenes.scene2d.Stage;
-import cn.pingyuanren.bs.ui.BsQuadBatch;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.utils.viewport.ScreenViewport;
 import cn.pingyuanren.bs.admin.AdminLoginScreen;
 import cn.pingyuanren.bs.ui.BsAdminTheme;
-import cn.pingyuanren.bs.ui.BsSkin;
 import cn.pingyuanren.bs.ui.BsDarkTheme;
 import cn.pingyuanren.bs.ui.BsLightTheme;
-import cn.pingyuanren.bs.ui.BsSkinLoader;
+import cn.pingyuanren.bs.ui.BsQuadBatch;
 import cn.pingyuanren.bs.ui.BsTheme;
 import cn.pingyuanren.bs.ui.BsUI;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
-
 /**
- * Admin 模板入口 App，骨架完全镜像 {@link BsSkinApp}：
- * 字体池 / BsSkinLoader 加载 / 主题切换 / applyTheme 重建 screen，
+ * Admin 模板入口 App，骨架同 {@link BsSkinApp}：代码建皮肤（{@link MySkin}）、主题切换、applyTheme 重建 screen，
  * 唯一差别是进入 {@link AdminLoginScreen} 而非 BsControlsSkinScreen。
+ *
+ * <p><b>皮肤是代码建的</b>（2026-12-16，照 gdx-md 的做法）：不调 {@code BsUI.init()}、不加载烘焙好的皮肤文件，
+ * 字体从 TTF 按需增量生成（不用字符表）。{@code charsPath()} 那几个是给"导出皮肤"的工具用的，启动的时候不读。</p>
  * @author authorZhao
  * @since 2026-07-16
  */
@@ -53,6 +48,9 @@ public class AdminApp extends Game {
     private static final String TTF = SKIN_CP + "/LXGWWenKaiScreen.ttf";
     private static final String CHARS = SKIN_CP + "/chinese.txt";
     private static final String CHARS_COMMON = SKIN_CP + "/common.txt";
+
+    /** 启动时建好的三套主题（登记的顺序：Light / Dark / Admin；当前主题另见 {@link #currentTheme}）。 */
+    private static final BsTheme[] THEMES = {BsLightTheme.INSTANCE, BsDarkTheme.INSTANCE, BsAdminTheme.INSTANCE};
 
     /** 导出皮肤时复用的 TTF 文件 classpath 路径。 */
     public String ttfPath() { return TTF; }
@@ -79,20 +77,9 @@ public class AdminApp extends Game {
     @Getter
     private Skin skin;
 
-    private static final String[][] FONT_SIZES = {
-            {"sm", "14"},
-            {"md", "18"},
-            {"lg", "24"},
-            {"xl", "32"},
-    };
-
-    @Getter
-    private final Map<String, BitmapFont> fonts = new HashMap<>();
-
+    /** 当前主题（默认 Admin）。 */
     @Getter
     private BsTheme currentTheme = BsAdminTheme.INSTANCE;
-
-    private String chars;
 
     public interface FontsReadyListener { void onFontsReady(); }
     private FontsReadyListener fontsReadyListener;
@@ -107,17 +94,19 @@ public class AdminApp extends Game {
     @Override
     public void create() {
         long t0 = System.currentTimeMillis();
-        log.info("AdminApp init: 同步加载 default 字体 + 分帧预热 4 档字号 t={}", t0);
-        BsUI.init();
-        long t1 = System.currentTimeMillis();
-        log.info("BsControlsTest 所有主题皮肤加载完毕 t1={}", t1);
+        log.info("AdminApp: 代码建皮肤——不加载烘焙好的皮肤文件，字体从 TTF 按需增量生成");
 
+        // 三套主题的皮肤：都是 MySkin.build 代码建的，字体共用 MySkin 里那一份缓存
+        FileHandle ttf = Gdx.files.internal(TTF);
+        for (BsTheme theme : THEMES) {
+            BsUI.registerTheme(theme.name(), theme, MySkin.build(theme, ttf));
+        }
+        loadedCount = MySkin.SIZE_KEYS.length;
+
+        // 当前主题：缺省 Admin。登记的第一套是 Light（BsUI 把它当当前），所以切一下；这会儿还没有监听器，不会重建界面
         BsUI.setTheme(currentTheme);
         skin = BsUI.getSkin();
-
-        var fontCache = BsSkin.getFontCache(skin);
-        fonts.putAll(fontCache);
-
+        log.info("{} 套皮肤建好，耗时 {}ms", THEMES.length, System.currentTimeMillis() - t0);
 
         overlayStage = new Stage(new ScreenViewport(), new BsQuadBatch());
         buildLoadingOverlay();
@@ -128,9 +117,6 @@ public class AdminApp extends Game {
         BsUI.get().addOnThemeChangeListener(theme ->
                 Gdx.app.postRunnable(() -> applyTheme(theme)));
     }
-
-
-
 
     /** 主题切换：重建 screen。必须在 GL 线程调用。 */
     public synchronized void applyTheme(BsTheme theme) {
@@ -151,12 +137,9 @@ public class AdminApp extends Game {
             try {
                 com.badlogic.gdx.Screen oldScreen = getScreen();
 
+                // 当前皮肤换成新主题那一套（启动时三套都建好了，各档字体都在里面）
                 this.currentTheme = theme;
                 this.skin = BsUI.getSkin();
-                for (String suffix : new String[]{"sm", "md", "lg", "xl"}) {
-                    BitmapFont f = fonts.get(suffix);
-                    if (f != null) BsSkinLoader.bindFontStyles(this.skin, suffix, f);
-                }
 
                 // 切换后根据登录态决定进入哪个 screen
                 com.badlogic.gdx.Screen next = cn.pingyuanren.bs.admin.AdminContext.get().isLogged()
@@ -179,16 +162,17 @@ public class AdminApp extends Game {
     }
 
     private void buildLoadingOverlay() {
+        FileHandle ttf = Gdx.files.internal(TTF);
         loadingOverlay = new Table();
         loadingOverlay.setFillParent(true);
         loadingOverlay.setBackground(new com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable(
                 makeSolidTexture(new Color(0, 0, 0, 0.5f))));
         Label label = new Label("正在切换主题", new Label.LabelStyle(
-                fonts.get("default"), Color.WHITE));
+                MySkin.font(ttf, MySkin.DEFAULT_SIZE), Color.WHITE));
         loadingOverlay.add(label).padBottom(20).row();
         Table dots = new Table();
         for (int i = 0; i < 3; i++) {
-            Label dot = new Label("•", new Label.LabelStyle(fonts.get("font-xl"), Color.WHITE));
+            Label dot = new Label("•", new Label.LabelStyle(MySkin.font(ttf, 32), Color.WHITE));
             dot.setName("dot-" + i);
             dots.add(dot).pad(4);
         }
@@ -240,48 +224,16 @@ public class AdminApp extends Game {
     }
 
     public int getLoadedFontCount() { return loadedCount; }
-    public boolean isAllFontsReady() { return loadedCount >= FONT_SIZES.length; }
+    public boolean isAllFontsReady() { return loadedCount >= MySkin.SIZE_KEYS.length; }
 
     @Override
     public void dispose() {
         super.dispose();
-        java.util.List<Skin> allSkins = new ArrayList<>(BsUI.registeredSkins());
-        if (skin != null && !allSkins.contains(skin)) allSkins.add(skin);
-        for (Skin s : allSkins) {
-            if (s == null) continue;
-            for (String key : fonts.keySet()) {
-                try { s.remove(key, BitmapFont.class); } catch (Throwable ignored) {}
-                try { s.remove("font-" + key, BitmapFont.class); } catch (Throwable ignored) {}
-            }
-            try { s.remove("font", BitmapFont.class); } catch (Throwable ignored) {}
-            try { s.remove("lxgw", BitmapFont.class); } catch (Throwable ignored) {}
-            try { s.dispose(); } catch (Throwable ignored) {}
-        }
-        for (BitmapFont f : fonts.values()) {
-            try { f.dispose(); } catch (Throwable ignored) {}
-        }
-        fonts.clear();
+        // 先放皮肤、再放字体：皮肤放的时候先把共用的字体从自己身上摘出去（MySkin.dispose），字体留到最后
+        for (Skin s : BsUI.registeredSkins()) s.dispose();
+        MySkin.disposeFonts();
+        cn.pingyuanren.bs.ui.BsIcon.dispose();
         if (overlayStage != null) overlayStage.dispose();
         BsUI.dispose();
-    }
-
-    private void bindDefaultFontStyles(Skin skin, BitmapFont defaultFont) {
-        BsSkinLoader.bindFontStyles(skin, "sm", defaultFont);
-        BsSkinLoader.bindFontStyles(skin, "md", defaultFont);
-        BsSkinLoader.bindFontStyles(skin, "lg", defaultFont);
-        BsSkinLoader.bindFontStyles(skin, "xl", defaultFont);
-    }
-
-    /** 程序化构建并注册一个备用主题 skin（同步，不依赖字号字体预热）。 */
-    private void registerExtraTheme(BsTheme theme, BitmapFont defaultFont) {
-        try {
-            if (BsUI.currentThemeName() != null
-                    && BsUI.currentThemeName().equals(theme.name())) return;  // 已激活跳过
-            Skin s = BsUI.buildSkin(theme, defaultFont);
-            bindDefaultFontStyles(s, defaultFont);
-            BsUI.registerTheme(theme.name(), theme, s);
-        } catch (Throwable t) {
-            log.warn("registerExtraTheme {} 失败", theme.name(), t);
-        }
     }
 }

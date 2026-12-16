@@ -108,7 +108,10 @@ dependencies {
 ```
 
 > 💡 `bs-ui-core` does **not** depend on any `bs-assets-*` module: real projects usually ship
-> their own skin / fonts / icons. See section 9 "Real-world usage" of
+> their own skin / fonts / icons. The recommended way is to **build the skin in code** — no skin files to load,
+> fonts are generated incrementally from a single TTF with no character set (that is how gdx-md does it): see
+> [docs/custom-skin-from-code-en.md](./docs/custom-skin-from-code-en.md).
+> For the resource packs, see section 9 "Real-world usage" of
 > [docs/getting-started-en.md](./docs/getting-started-en.md).
 > To distribute assets encrypted as a single `assets.pak`, add `cn.pingyuanren:bs-ui-res`;
 > see [docs/pak-consumer-guide.md](./docs/pak-consumer-guide.md).
@@ -137,10 +140,25 @@ public class MyApp extends Game {
 Skin skin = BsUI.getSkin();
 BsButton btn = new BsButton("OK", skin,
         BsButton.Variant.PRIMARY, BsButton.Style.SOLID, BsButton.Size.MD);
-BsUI.setTheme("dark");            // switch theme; rebuild UI in the listener
+BsUI.setTheme(BsDarkTheme.INSTANCE);   // switch theme; rebuild UI in the listener (built-in themes are registered as "bs-dark" etc.)
 ```
 
-Inject a custom font (recommended 3-step flow):
+**Recommended for real projects: build the skin in code** — no skin files to load; fonts are generated incrementally
+from a single TTF, and no character set is needed:
+
+```java
+FileHandle ttf = Gdx.files.internal("fonts/MyFont.ttf");      // your own font; a system font: Gdx.files.absolute("C:/Windows/Fonts/msyh.ttc")
+BsUI.registerTheme("light", BsLightTheme.INSTANCE, MySkin.build(BsLightTheme.INSTANCE, ttf));
+BsUI.registerTheme("dark",  BsDarkTheme.INSTANCE,  MySkin.build(BsDarkTheme.INSTANCE, ttf));
+BsUI.setTheme("dark");
+Skin skin = BsUI.getSkin();                                    // components take it from here as usual
+```
+
+`MySkin` is a small class (a few dozen lines) in your own project: fonts into the skin → `BsSkinFactory.augmentWithBsStyles` → done.
+A complete, runnable example (skin class + application + launcher — `CodeSkinLauncher` in this repository) is in
+[docs/custom-skin-from-code-en.md](./docs/custom-skin-from-code-en.md).
+
+If you load JSON skin files, inject a custom font with the 3-step flow:
 
 ```java
 FileHandle json = Gdx.files.internal("skins/bs-light.json");
@@ -159,6 +177,9 @@ BsUI.registerTheme("light", BsLightTheme.INSTANCE, skin);      // 3. register gl
 git clone https://github.com/authorZhao/bs-ui.git
 cd bs-ui
 ./gradlew :lwjgl3:run     # Desktop
+
+# the minimal complete "build the skin in code" example (no skin files; -Ddemo.font=<file> uses a local font)
+./gradlew :lwjgl3:run -PmainClass=cn.pingyuanren.bs.test.CodeSkinLauncher
 ```
 
 **Option 2: download a prebuilt package (GitHub Releases)** 📥
@@ -178,7 +199,8 @@ The [Releases](https://github.com/authorZhao/bs-ui/releases) page provides ready
 
 > ⚠️ **Web build note**: the first load **downloads a ~20MB asset bundle + wasm**. On a slow connection the first screen may take quite a while (a blank/loading page is normal) — please be patient, or try the desktop build first.
 
-> 📚 Full guide (Skin init, global font sharing, lifecycle patterns, using your own skin/icons/emoji instead of the bundled ones, common pitfalls) in [docs/getting-started-en.md](./docs/getting-started-en.md).
+> 📚 Building the skin in code (recommended for real projects): [docs/custom-skin-from-code-en.md](./docs/custom-skin-from-code-en.md).
+> Full guide (Skin init, global font sharing, lifecycle patterns, using your own skin/icons/emoji instead of the bundled ones, common pitfalls) in [docs/getting-started-en.md](./docs/getting-started-en.md).
 
 ## 🧱 Module layout
 
