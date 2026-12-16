@@ -152,6 +152,9 @@ public final class BsJsImeBridge implements BsIme.Bridge {
         area.addEventListener("beforeinput", (EventListener<InputEvent>) e -> {
             if (!composing) e.preventDefault();
         });
+
+        // 窗口大小变了（画布跟着窗口走的工程，比如 java-decompile）：画布上的坐标没变，页面上量的位置也变了，缓存的作废
+        window.addEventListener("resize", (EventListener<Event>) e -> lastX = Float.NaN);
     }
 
     @Override

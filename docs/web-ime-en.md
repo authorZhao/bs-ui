@@ -44,6 +44,9 @@ Three parts; nothing else changed:
    undo, validation, filtering and max length are exactly libGDX's own.
    `BsTextField` underlines the preedit; `BsTextArea` does not (glyph positions per wrapped line would have to be computed separately).
    New queries: `isComposing()`, `composingText()`. **While composing, `getText()` contains the preedit text** — listeners that should wait use `isComposing()`.
+   - **A plain libGDX `TextField`** (ones the project created with `new TextField(...)`): call `BsIme.watch(field)` once after creating it.
+     The internals of a plain field are not reachable, so the preedit is set as a whole — the undo stack is cleared and there is no underline;
+     for the complete behaviour switch to `BsTextField`.
 3. **`teavm`: `BsJsImeBridge`** — the hidden textarea and its events. The module has no coordinates and is not published, so another project copies
    this one file (it only depends on bs-ui-core, the slf4j API and TeaVM's jso) and registers it in its web launcher:
 

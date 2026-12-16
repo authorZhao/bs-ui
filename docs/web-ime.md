@@ -40,6 +40,8 @@
    组合结束把文字和选区还原成组合开始时的样子，提交的文本照常逐字 `keyTyped` 打进来——撤销、校验、过滤、最大长度全是 libGDX 原来那一套。
    `BsTextField` 给组合中的那一段画下划线；`BsTextArea` 不画（折行以后每一行的字形位置要另算）。
    新加的查询：`isComposing()`、`composingText()`。**组合期间 `getText()` 里是带着预编辑文本的**，该等的监听方用 `isComposing()` 等。
+   - **libGDX 原生的 `TextField`**（工程里自己 `new TextField(...)` 的那些）：建出来以后调一句 `BsIme.watch(框)`。
+     原生框拿不到内部字段，组合中的文本是整段设进去的——撤销栈会被清、那一段没有下划线；要完整的那一套换成 `BsTextField`。
 3. **`teavm`：`BsJsImeBridge`**——隐藏的 textarea 和事件。这个模块没有坐标、不发到仓库，别的工程把这个文件拷过去
    （只依赖 bs-ui-core、slf4j 的 API 和 TeaVM 的 jso），在自己的网页启动器里登记一句：
 

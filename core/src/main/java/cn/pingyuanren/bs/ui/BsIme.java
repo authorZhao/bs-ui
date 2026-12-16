@@ -88,4 +88,15 @@ public final class BsIme {
             return false;
         }
     }
+
+    /**
+     * 给 libGDX <b>原生</b>的 {@link com.badlogic.gdx.scenes.scene2d.ui.TextField} 也接上输入法（2026-12-17）。
+     * {@link BsTextField} / {@link BsTextArea} 不用调——构造的时候自己接了；工程里自己 {@code new TextField(...)} 的那些，建出来以后调一句这个。
+     *
+     * <p>原生框拿不到内部字段：组合中的文本是整段设进去的（撤销栈会被清、那一段没有下划线）。
+     * 要完整的那一套（不进撤销、有下划线）把框换成 {@link BsTextField}。没登记桥、或者桥不能用的时候什么都不做（桌面上调了也无妨）。</p>
+     */
+    public static void watch(com.badlogic.gdx.scenes.scene2d.ui.TextField field) {
+        if (inline()) ImeRawField.watch(field);
+    }
 }
