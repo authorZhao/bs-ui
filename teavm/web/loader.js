@@ -1,11 +1,12 @@
-// loader.js — app.wasm 内存解密加载器（与 core 的 WasmEncrypter / ChaCha20Cipher 配对）
+// loader.js — app.wasm 内存解密加载器（与 bs-res 的 WasmEncrypter / ChaCha20Cipher 配对；:teavm:releasePak 自动放到 dist 并注入 index.html）
 //
 // 在所有其它脚本之前加载。monkeypatch WebAssembly 的全部四个编译入口
 //（compile / compileStreaming / instantiate / instantiateStreaming）：
 // TeaVM runtime 拿到的 app.wasm 是【密文】，这里检测到非 wasm magic 就内存解密，
 // 再调真 compile/instantiate——明文只在 JS 局部变量、不经 streaming Response。
 //
-// ⚠️ 需浏览器实测。JS ChaCha20 是 Java 版同算法移植（BigInt 算 64 位 key 避免精度丢失）。
+// JS ChaCha20 是 Java 版同算法移植（BigInt 算 64 位 key 避免精度丢失）。
+// 混淆级：key 就在这个文件里，挡不住有意去扒。
 (function () {
   // ---- KEY = PakKeys.PARTS[i] ^ MASK[i]（与 core/PakKeys.java 完全一致）----
   const PARTS = [0x9E3779B97F4A7C15n, 0xC2B2AE3D5B6A8F11n, 0x1B8A5D3F7E2C9064n, 0x4D6A2E8F0C1B7359n];
@@ -79,39 +80,41 @@
     return isPlaintextWasm(bytes) ? bytes : chacha20(KEY, deriveNonce(WASM_SALT, WASM_ORDINAL), bytes);
   }
 
-  // ---- monkeypatch WebAssembly 全部四个编译入口 ----
+  // ---- monkeypatch WebAssembly 全部四个编译入口（多余参数 = 编译选项，原样转发）----
+  // TeaVM 0.17 的 wasm-gc-runtime 调 compileStreaming(response, {builtins:["js-string"]})：
+  // 编译选项丢了 js-string 内建运行时就起不来（2026-12-17 照 cube-rubik 的 loader.js 补上）
   const realCompile = WebAssembly.compile.bind(WebAssembly);
   const realInstantiate = WebAssembly.instantiate.bind(WebAssembly);
 
-  // 1. compile(bytes) → 解密 → 真 compile
-  WebAssembly.compile = async function (source) {
+  // 1. compile(bytes, opts) → 解密 → 真 compile
+  WebAssembly.compile = function (source) {
     const bytes = toBytes(source);
-    if (!bytes) return realCompile(source);
-    return realCompile(decryptIfEncrypted(bytes));
+    if (!bytes) return realCompile.apply(null, arguments);
+    return realCompile.apply(null, [decryptIfEncrypted(bytes)].concat(Array.prototype.slice.call(arguments, 1)));
   };
 
-  // 2. compileStreaming(Response | Promise<Response>) → 解密 → 真 compile（从字节，不走 streaming Response）
+  // 2. compileStreaming(Response | Promise<Response>, opts) → 读字节解密 → 真 compile（不走 streaming）
   if (WebAssembly.compileStreaming) {
     WebAssembly.compileStreaming = async function (source) {
       const response = await source;
       const buf = new Uint8Array(await response.arrayBuffer());
-      return realCompile(decryptIfEncrypted(buf));
+      return realCompile.apply(null, [decryptIfEncrypted(buf)].concat(Array.prototype.slice.call(arguments, 1)));
     };
   }
 
-  // 3. instantiate(bytes | Module, imports) → 解密 → 真 instantiate
-  WebAssembly.instantiate = async function (source, imports) {
+  // 3. instantiate(bytes | Module, imports, opts) → 解密 → 真 instantiate
+  WebAssembly.instantiate = async function (source) {
     const bytes = toBytes(source);
-    if (!bytes) return realInstantiate(source, imports);
-    return realInstantiate(decryptIfEncrypted(bytes), imports);
+    if (!bytes) return realInstantiate.apply(null, arguments);
+    return realInstantiate.apply(null, [decryptIfEncrypted(bytes)].concat(Array.prototype.slice.call(arguments, 1)));
   };
 
-  // 4. instantiateStreaming(Response | Promise<Response>, imports) → 解密 → 真 instantiate
+  // 4. instantiateStreaming(Response | Promise<Response>, imports, opts) → 读字节解密 → 真 instantiate
   if (WebAssembly.instantiateStreaming) {
-    WebAssembly.instantiateStreaming = async function (source, imports) {
+    WebAssembly.instantiateStreaming = async function (source) {
       const response = await source;
       const buf = new Uint8Array(await response.arrayBuffer());
-      return realInstantiate(decryptIfEncrypted(buf), imports);
+      return realInstantiate.apply(null, [decryptIfEncrypted(buf)].concat(Array.prototype.slice.call(arguments, 1)));
     };
   }
 })();

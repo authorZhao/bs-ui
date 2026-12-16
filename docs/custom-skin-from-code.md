@@ -499,6 +499,6 @@ dependencies {
   用自己的字体的话，这个模块整个不用引。
 - 所以这个模块**留着**（2026-12-16 定的）：TTF 在这儿；`BsUI.init()` 那条路还要它的烘焙皮肤（仓库里的演示已经不用了，资源包里暂时还带着）。
 - **带资源包（`assets.pak`）的程序注意**：打包工具 `PakPacker` 缺省跳过 `.ttf`（以前运行期只用烘焙好的位图字体）。皮肤用代码建的时候
-  运行期要读 TTF，打包时得带 `-ttf` 开关，不然程序一启动就报找不到字体——bs-ui 自己的可执行 jar 和 Web 线上包 2026-12-16 起都带上了
-  （见 [pak-consumer-guide.md](./pak-consumer-guide.md)）。
+  运行期要读 TTF，打包时得带 `-ttf` 开关，不然程序一启动就报找不到字体——bs-ui 自己的可执行 jar 2026-12-16 起带上了
+  （见 [pak-consumer-guide.md](./pak-consumer-guide.md)）。Web 线上包（`:teavm:releasePak`）2026-12-17 起改走浏览器字体，不带 TTF 了。
 - `bs-assets-icons` / `bs-assets-emoji` 和皮肤无关，是图标和 emoji 的图集（`BsIcon`、`BsIconLabel` 这些要用），按需引。

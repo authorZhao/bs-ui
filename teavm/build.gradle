@@ -16,16 +16,30 @@ dependencies {
   // gdx-freetype 的 Web 实现：皮肤是代码建的（MySkin），字体在浏览器里靠 freetype.js 按需增量生成
   implementation "com.github.xpenatan.gdx-teavm:gdx-freetype-web:$gdxTeaVMVersion"
   implementation project(':demo')
+  // 资源包工具箱（BPK1 + ChaCha20）：发布版（releasePak）运行时 PakBootstrap 读 assets.pak、转译完 TeaVMBuilder 把 libGDX 自带的资源折进 pak
+  implementation project(':bs-res')
   // slf4j 用真 jar（Logger 等 API 原样）；LoggerFactory 经 BsSubstitutionPolicy 换成 log.TLoggerFactory
   //（官方 LoggerFactory.<clinit> 要走 ServiceLoader 找 provider，TeaVM 类库没有）。
   // 以前是这个模块自带一份 org.slf4j 桩、再把官方 jar 从传递依赖里剔掉；现在同 gdx-md，不剔了。
   implementation "org.slf4j:slf4j-api:$slf4jVersion"
 }
 
-// TeaVM 不清理 dist：上一次的产物会残留（资源清单、旧资源）→ 每次转译前先删（同 gdx-md 的 teavm/build.gradle）
+// TeaVM 不清理 dist：上一次的产物会残留（资源清单、旧资源）→ 每次转译前先删（同 gdx-md / java-decompile 的 teavm/build.gradle）。
+// 先删文件、再从里往外删目录：有终端的工作目录开在 dist/webapp 里的时候目录本身删不掉（Windows），留个空目录不碍事，
+// 别让整个任务失败——更别删到一半才失败（那会把人正在看的目录掏空）
 tasks.matching { it.name in ["buildRelease", "buildDebug", "runRelease", "runDebug", "releasePak",
                              "buildWebFont", "runWebFont", "buildWebFontDebug", "runWebFontDebug"] }.configureEach {
-  doFirst { delete(layout.buildDirectory.dir("dist").get().asFile) }
+  doFirst {
+    def dist = layout.buildDirectory.dir("dist").get().asFile
+    if (dist.isDirectory()) {
+      dist.eachFileRecurse(groovy.io.FileType.FILES) { it.delete() }
+      def dirs = []
+      dist.eachFileRecurse(groovy.io.FileType.DIRECTORIES) { dirs << it }
+      dirs.sort { -it.absolutePath.length() }.each {
+        if (!it.delete()) println("[teavm] 目录删不掉（多半有终端开在里面），留着： " + it)
+      }
+    }
+  }
 }
 // runXxx 起 Jetty 的端口：-PjettyPort=8099 换（默认 8080）
 def jettyPort = project.findProperty('jettyPort') ?: 8080
@@ -113,40 +127,55 @@ tasks.register("buildWebFontDebug", JavaExec) {
 tasks.register("run"){
   dependsOn runRelease
 }
+// 看一份现成的 webapp 目录，不重新出包（比如上一次出的发布包）：./gradlew :teavm:serve -Pdir=<目录> -PjettyPort=8099
+tasks.register("serve", JavaExec) {
+  description = "Start Jetty for an existing webapp directory (-Pdir=<目录>); doesn't build"
+  group("application")
+  dependsOn(classes)
+  mainClass.set(project.mainClassName)
+  setClasspath(sourceSets.main.runtimeClasspath)
+  systemProperty 'teavm.jettyPort', jettyPort.toString()
+  doFirst {
+    def dir = project.findProperty('dir')
+    if (dir == null) throw new GradleException('要给目录：-Pdir=<webapp 目录>')
+    args("serve", rootProject.file(dir).absolutePath)
+  }
+}
+
 build.dependsOn buildRelease
 
-// ---- releasePak：发布线上版（资源打进 assets.pak，单文件 HTTP + 后续加密）----
-// 原 buildRelease/runRelease/runDebug 不动——开发走散列资源（改了即生效、免打包）。
-// releasePak 才打包：packResources 产出 assets.pak；releasePak 把它的绝对路径通过 -Dbs.pak.file 传给 TeaVMBuilder，
-// TeaVMBuilder 以 "pak" 参数把这个文件当成一个普通资源交给 gdx-teavm（new AssetFileHandle(文件)）：它自己拷进
-// build/dist/webapp/assets/ 并编进随 app.wasm 走的资源清单，启动时预加载，PakBootstrap 才能经 internal("assets.pak") 读到。
-// （gdx-teavm 15de980-SNAPSHOT 起资源清单编在 wasm 里、不落 preload.txt，拷资源也认单个文件了——
-//   以前"任务里自己拷包、再往 preload.txt 补一行"的做法不灵了，2026-12-16 换成现在这样。）
+// ============================================================================
+// 发布版 Web：网页字体 + 资源只留一个 pak + 加密 wasm（2026-12-17，照 java-decompile / cube-rubik 的做法）
+//   ./gradlew :teavm:releasePak                 = packResources（词表打成 assets.pak）→ TeaVMBuilder pak 模式
+//                                                 （入口 BsWebFontLauncher：字由浏览器画；assets/ 下只带 assets.pak 和启动图；
+//                                                 转译完把 libGDX 自带的 classpath 资源折进 pak）→ encryptWasm
+//   ./gradlew :teavm:releasePak -PwasmCrypt=off   不加密 wasm（本地排查用）
+// 产物 teavm/build/dist/webapp/，放到服务器上就是一堆静态文件。
+// 演示用不上的资源都不带：皮肤（TTF 和烘焙的皮肤文件）、emoji / 图标图集、根 assets 目录、bs/test/img。
+// 浏览器里 loader.js 先于 runtime 执行，拦截 WebAssembly.compile/compileStreaming/instantiate/instantiateStreaming，
+// 非 wasm magic 就内存解密再真编译；编译选项（builtins: js-string）原样转发。
+// key / salt 两边同步改：teavm/web/loader.js ↔ bs-res 的 PakKeys.java / WasmEncrypter.java
+// ============================================================================
 def pakDir = file("${buildDir}/pak")
 def pakFile = file("${pakDir}/assets.pak")
 tasks.register("packResources", JavaExec) {
   group = 'build'
-  description = '打包 skin/emoji/icons/core-i18n/demo-i18n 为 assets.pak（web：core i18n 也进 pak）'
+  description = '把发布版运行要用的词表打成 assets.pak（core 通用翻译包 + 演示的业务翻译包；libGDX 自带的资源转译完再折进去）'
   dependsOn ':bs-res:classes'
   classpath = project(':bs-res').sourceSets.main.runtimeClasspath
   mainClass = 'cn.pingyuanren.bs.res.PakPacker'
-  // -ttf：同 lwjgl3/build.gradle 的 packResources——皮肤是代码建的，运行期要 TTF
-  args = ['-ttf', pakFile.absolutePath,
-          project(':assets-skin').file('src/main/resources/cn/pingyuanren/bs/ui/skin').absolutePath, 'cn/pingyuanren/bs/ui/skin',
-          project(':assets-emoji').file('src/main/resources/cn/pingyuanren/bs/ui/emoji').absolutePath, 'cn/pingyuanren/bs/ui/emoji',
-          project(':assets-icons').file('src/main/resources/cn/pingyuanren/bs/ui/icons').absolutePath, 'cn/pingyuanren/bs/ui/icons',
+  // 只收词表：字由浏览器画（不带 TTF 和皮肤），emoji / 图标图集这个演示用不上。
+  // gdx-teavm 把 assets.pak 预加载进来，运行时 PakBootstrap 经 internal("assets.pak") 读
+  args = [pakFile.absolutePath,
           project(':core').file('src/main/resources/cn/pingyuanren/bs/i18n').absolutePath, 'cn/pingyuanren/bs/i18n',
           project(':demo').file('src/main/resources/cn/pingyuanren/bs/demo/i18n').absolutePath, 'cn/pingyuanren/bs/demo/i18n']
-  inputs.dir project(':assets-skin').file('src/main/resources/cn/pingyuanren/bs/ui/skin')
-  inputs.dir project(':assets-emoji').file('src/main/resources/cn/pingyuanren/bs/ui/emoji')
-  inputs.dir project(':assets-icons').file('src/main/resources/cn/pingyuanren/bs/ui/icons')
   inputs.dir project(':core').file('src/main/resources/cn/pingyuanren/bs/i18n')
   inputs.dir project(':demo').file('src/main/resources/cn/pingyuanren/bs/demo/i18n')
   outputs.file pakFile
   doFirst { pakFile.getParentFile().mkdirs() }
 }
 tasks.register("releasePak", JavaExec) {
-  description = "Build the TeaVM application with assets.pak（发布线上：资源打进 pak；后续加密）；doesn't run directly"
+  description = "发布版 Web：网页字体 + 资源只在加密的 assets.pak 里，随后 encryptWasm 加密 app.wasm；doesn't run directly"
   group("build")
   dependsOn(classes)
   dependsOn(packResources)
@@ -154,23 +183,25 @@ tasks.register("releasePak", JavaExec) {
   setClasspath(sourceSets.main.runtimeClasspath)
   args += ["pak"]
   systemProperty 'bs.pak.file', pakFile.absolutePath
+  if (project.findProperty('wasmCrypt') != "off") {
+    finalizedBy("encryptWasm")
+  }
   doLast {
-    // 只核对：包得在成品的 assets 目录里（是 TeaVMBuilder 交 gdx-teavm 拷的，这儿不拷）
+    // 只核对：包得在成品的 assets 目录里（是 TeaVMBuilder 交 gdx-teavm 拷的，这儿不拷；折进 libGDX 资源以后大小会变，只看在不在）
     def pakTarget = file("${buildDir}/dist/webapp/assets/assets.pak")
-    if (!pakTarget.exists() || pakTarget.length() != pakFile.length()) {
+    if (!pakTarget.exists()) {
       throw new GradleException("assets.pak 没进 Web 成品（${pakTarget}）；看 TeaVMBuilder 的 pak 那一段")
     }
     println "[releasePak] assets.pak 已进成品：${pakTarget}（${pakTarget.length()} 字节）"
   }
 }
 
-// ---- app.wasm 加密（-PwasmCrypt=true，默认关）----
+// ---- app.wasm 加密（releasePak 之后自动跑；-PwasmCrypt=off 才不加密）----
 // 独立 JavaExec 任务（releasePak 后 finalizedBy 触发）：加密 app.wasm + 拷 loader.js + 注入 index.html。
-// （Gradle 9 移除了 doLast 里的 javaexec/exec，故用独立任务跑 WasmEncrypter。）
-// ⚠️ loader.js 的浏览器运行时解密【需实测】；构建期加密已 WasmEncrypterTest 验证。
+// （Gradle 9 移除了 doLast 里的 javaexec/exec，故用独立任务跑 bs-res 的 WasmEncrypter。）
 tasks.register('encryptWasm', JavaExec) {
   group = 'build'
-  description = "加密 app.wasm + 注入 loader.js（releasePak -PwasmCrypt 后自动跑）"
+  description = "加密 app.wasm + 注入 loader.js（releasePak 之后自动跑）"
   dependsOn ':bs-res:classes'
   // WasmEncrypter 在 :bs-res 模块（2026-07-24 从 :core 拆出），classpath 必须指向 :bs-res
   classpath = project(':bs-res').sourceSets.main.runtimeClasspath
@@ -184,9 +215,6 @@ tasks.register('encryptWasm', JavaExec) {
       idx.text = idx.text.replaceFirst('(?=<script)',
               '<script src="loader.js"></script>' + System.lineSeparator())
     }
-    println('[wasmCrypt] app.wasm 已加密 + loader.js 已注入 index.html（需浏览器实测）')
+    println('[wasmCrypt] app.wasm 已加密 + loader.js 已注入 index.html')
   }
-}
-if (project.hasProperty('wasmCrypt')) {
-  tasks.named('releasePak') { finalizedBy 'encryptWasm' }
 }

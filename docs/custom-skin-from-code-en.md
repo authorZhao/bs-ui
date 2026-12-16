@@ -514,5 +514,6 @@ font…); then make the cache key of `font(ttf, size)` "source + size" — that 
   repository no longer use them; the resource packs still carry them for now).
 - **If your program ships an `assets.pak`**: the packer `PakPacker` skips `.ttf` by default (only baked bitmap fonts used to be needed at runtime).
   With code-built skins the TTF is read at runtime, so pass the `-ttf` switch when packing — otherwise the program fails at startup with a missing font.
-  bs-ui's own executable jars and the web release have passed it since 2026-12-16 (see [pak-consumer-guide.md](./pak-consumer-guide.md), Chinese).
+  bs-ui's own executable jars have passed it since 2026-12-16 (see [pak-consumer-guide.md](./pak-consumer-guide.md), Chinese).
+  The web release (`:teavm:releasePak`) switched to browser fonts on 2026-12-17 and no longer carries the TTF.
 - `bs-assets-icons` / `bs-assets-emoji` have nothing to do with the skin; they are the icon and emoji atlases (needed by `BsIcon`, `BsIconLabel` and friends) — add them as you need them.

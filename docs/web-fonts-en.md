@@ -39,6 +39,8 @@ bs-ui's own web demo, measured on one development machine (2026-12-16, bytes of 
 - Of the remaining 8.8 MB on the right, 6.7 MB are the emoji and icon atlases — the demo UI does not use them; `TeaVMBuilder` just copies them.
   In your own project leave them out if you don't need them and the build is **2.1 MB**
   (wasm 0.75 + the two scripts 0.23 + the startup logo, translation bundles and other small bits).
+- The **release package** (`:teavm:releasePak`, since 2026-12-17) only takes what is used: **about 1.1 MB** — wasm 0.78 (encrypted) + the two scripts 0.23
+  + `assets.pak` 0.06 + startup logo, page and `loader.js`.
 
 ## How to use it: three steps
 
@@ -60,6 +62,23 @@ webBackend.setScriptFilter(file -> !file.endsWith("freetype.js"));    // and do 
 Demo: `./gradlew :teavm:buildWebFont` (output in `teavm/build/dist/webapp`), `./gradlew :teavm:runWebFont` starts Jetty to look while you change things
 (`-PjettyPort=8099` picks another port); the debug variants with source maps are `buildWebFontDebug` / `runWebFontDebug`.
 The entry point is `BsWebFontLauncher` in the `teavm` module; the app is the same `CodeSkinDemoApp` as the desktop demo.
+
+**Release package for a server** (2026-12-17, done the way java-decompile / cube-rubik do it):
+
+```bash
+./gradlew :teavm:releasePak                  # → teavm/build/dist/webapp, about 1.1 MB:
+                                            #   every asset is in one encrypted assets.pak (translation bundles + libGDX's own shaders
+                                            #   and default font, 13 entries, 61 KB); what the demo does not use is left out
+                                            #   (skins, emoji / icon atlases, the root assets directory);
+                                            #   app.wasm is encrypted as a whole and loader.js in the page decrypts it before compiling
+./gradlew :teavm:releasePak -PwasmCrypt=off  # no wasm encryption (troubleshooting)
+./gradlew :teavm:serve -Pdir=<dir>          # host an existing webapp directory with Jetty, no rebuild
+```
+
+Put on a server it is just static files: `index.html`, `app.wasm`, `loader.js`, `wasm-gc-runtime.min.js`, `scripts/`, `assets/` (the pak + startup logo).
+The page address has to end with `/` or be called `index.html`; `loader.js` must not get lost (without it the wasm cannot be decrypted).
+The encryption is **obfuscation-grade**: the pak key lives in the wasm, the wasm key in `loader.js` (the same key as bs-res's `PakKeys` / `WasmEncrypter`);
+it stops casual copying, not someone determined. Other projects can copy java-decompile's teavm module (it has its own key class, same shape).
 
 ## Where fonts come from when none is given
 
@@ -251,7 +270,10 @@ compile time; it is simply not taken at run time (which is why not loading freet
   operating systems were not inspected one by one.
 - The `@font-face` route (custom font stack) was not tried; the `serif` family and the bold / italic styles were not looked at on screen.
 - Whether any UI needs the icon / emoji atlases when they are left out (those 6.7 MB) was not tried — the demo UI does not, check your own.
-- `releasePak` (resources packed into assets.pak), used for the online release, has no web-font variant yet; only the loose-resources build does.
+- The release package `:teavm:releasePak` (checked 2026-12-17): it came up in headless Chrome — the encrypted wasm was decrypted by `loader.js`
+  and compiled (main entered after 1.7 s), `PakBootstrap` mounted the 13 resources from the pak, the login form was drawn.
+  Not tried in a real browser or on a real server; the pak carries no emoji / icon atlases, so what a UI that uses them
+  (`BsIcon.loadEmoji` and friends) looks like in the release package was not tried.
 - When headless Chrome takes its screenshot and tears the page down it reports a `dereferencing a null pointer`: if the page had not come up yet it is
   gdx-teavm's `WebPreloadApplicationListener.dispose()` (`stage` not built yet — seen in the stack); once the app is up it is its `visibilitychange`
   listener (`pagehide` already nulled `curListener` and then calls `pause()` — inferred from the stack and the event order). Both happen in gdx-teavm's

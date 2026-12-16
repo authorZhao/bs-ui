@@ -4,28 +4,33 @@
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
  * Project home: https://github.com/authorZhao/bs-ui
  */
+
 package cn.pingyuanren.teavm;
 
 import cn.pingyuanren.bs.common.PlatformStatic;
 import cn.pingyuanren.bs.game.CodeSkinDemoApp;
+import cn.pingyuanren.bs.res.PakBootstrap;
 import cn.pingyuanren.teavm.font.BsJsGlyphRasterizer;
 import cn.pingyuanren.teavm.platform.TeaVmPlatform;
+import com.badlogic.gdx.ApplicationListener;
 import com.github.xpenatan.gdx.teavm.backends.web.WebApplication;
 import com.github.xpenatan.gdx.teavm.backends.web.WebApplicationConfiguration;
 
 /**
- * 网页字体版的启动器（2026-12-16）：<b>不带字体文件、不带 freetype.js</b>，字由浏览器画。
- * 同一个演示应用（{@link CodeSkinDemoApp}）在网页上跑，{@code BsCodeSkin.build(主题)} 不给字体——
- * 和 {@link TeaVMLauncher}（皮肤从 TTF 增量生成，靠 freetype.js）是两条并行的路，别的工程照这个抄。
+ * 网页字体版的启动器（2026-12-16）：<b>字由浏览器画</b>，不带字体文件、不带 freetype.js。
+ * 同一个演示应用（{@link CodeSkinDemoApp}）在网页上跑，{@code BsCodeSkin.build(主题)} 不给字体——别的工程照这个抄
+ * （四步见 {@code docs/web-fonts.md}）。
  *
- * <p>和 {@link TeaVMLauncher} 只差三处：登记浏览器光栅器（{@link BsJsGlyphRasterizer#register()}）、
- * 不在启动前加载 freetype.js、打包的时候不带皮肤目录（{@code TeaVMBuilder} 的 {@code webfont} 参数）。</p>
+ * <p>和 {@link TeaVMLauncher}（老的 TTF 版：皮肤从 TTF 增量生成，靠 freetype.js）只差两处：登记浏览器光栅器
+ * （{@link BsJsGlyphRasterizer#register()}）、不在启动前加载 freetype.js。</p>
  *
- * <p>构建：{@code ./gradlew :teavm:buildWebFont}（产出 build/dist/webapp）；{@code :teavm:runWebFont} 起 Jetty 边看边改。</p>
+ * <p><b>资源包</b>（2026-12-17）：应用 {@code create()} 的头一行先 {@link PakBootstrap#init()}——产物里有 {@code assets.pak}
+ * （发布版 {@code ./gradlew :teavm:releasePak}：词表和 libGDX 自带的资源全在里头）就挂上，包里有的路径走解密、其余照旧；
+ * 没有（散装的开发版 {@code :teavm:buildWebFont}）它自己跳过。</p>
  */
 public class BsWebFontLauncher {
     /** 同桌面演示窗口（{@code CodeSkinLauncher}）。 */
@@ -40,7 +45,47 @@ public class BsWebFontLauncher {
         registerPlatform();
         // 字体：浏览器画（系统字体栈）。登记了以后 BsCodeSkin.build(主题) 不给字体，用的就是它
         BsJsGlyphRasterizer.register();
-        new WebApplication(new CodeSkinDemoApp(), config);
+        new WebApplication(new WithPak(new CodeSkinDemoApp()), config);
+    }
+
+    /** 挂上资源包再交给应用（得在任何资源加载之前）。 */
+    private static final class WithPak implements ApplicationListener {
+        private final ApplicationListener app;
+
+        WithPak(ApplicationListener app) {
+            this.app = app;
+        }
+
+        @Override
+        public void create() {
+            PakBootstrap.init();
+            app.create();
+        }
+
+        @Override
+        public void resize(int width, int height) {
+            app.resize(width, height);
+        }
+
+        @Override
+        public void render() {
+            app.render();
+        }
+
+        @Override
+        public void pause() {
+            app.pause();
+        }
+
+        @Override
+        public void resume() {
+            app.resume();
+        }
+
+        @Override
+        public void dispose() {
+            app.dispose();
+        }
     }
 
     private static void registerPlatform() {

@@ -6,7 +6,7 @@
 Web 包里不用放 TTF、不用放烘焙好的位图字体，也不用放 freetype.js。搬自 gdx-md 的 Web 版（2026-11-30 做的，12-16 下沉到 bs-ui）。
 
 - [省了多少](#省了多少)
-- [怎么用：三步](#怎么用三步)
+- [怎么用：三步](#怎么用三步)（放服务器上的发布包 `releasePak` 也在这一节）
 - [不给字体时字体从哪儿来](#不给字体时字体从哪儿来)
 - [公开的 API](#公开的-api)
 - [网页那个光栅器：`BsJsGlyphRasterizer`](#网页那个光栅器bsjsglyphrasterizer)
@@ -36,6 +36,7 @@ bs-ui 自己的网页演示，同一台开发机上量的（2026-12-16，`teavm/
   **干净检出**上按文件加起来左边约 55.7 MB（这个数是加出来的，不是另跑一回量的）。
 - 右边剩的 8.8 MB 里，emoji 和 icons 的图集占 6.7 MB——演示界面并不用它们，是 `TeaVMBuilder` 照单拷的。自己的工程按需带，不带就是 **2.1 MB**
   （wasm 0.75 + 两个脚本 0.23 + 启动图、翻译包这些零头）。
+- **发布包**（`:teavm:releasePak`，2026-12-17 起）只带用得上的：**约 1.1 MB**——wasm 0.78（加密的）+ 两个脚本 0.23 + `assets.pak` 0.06 + 启动图、页面、`loader.js`。
 
 ## 怎么用：三步
 
@@ -57,6 +58,22 @@ webBackend.setScriptFilter(file -> !file.endsWith("freetype.js"));    // 启动�
 演示：`./gradlew :teavm:buildWebFont`（产出 `teavm/build/dist/webapp`），`./gradlew :teavm:runWebFont` 起 Jetty 边看边改
 （`-PjettyPort=8099` 换端口），带源码映射的调试版是 `buildWebFontDebug` / `runWebFontDebug`。
 入口是 `teavm` 模块的 `BsWebFontLauncher`，应用和桌面演示是同一个 `CodeSkinDemoApp`。
+
+**放到服务器上用发布包**（2026-12-17，照 java-decompile / cube-rubik 的做法）：
+
+```bash
+./gradlew :teavm:releasePak                  # → teavm/build/dist/webapp，约 1.1 MB：
+                                            #   资源全在一个加密的 assets.pak 里（词表 + libGDX 自带的着色器和默认字体，13 项、61 KB），
+                                            #   演示用不上的都不带（皮肤、emoji / 图标图集、根 assets 目录）；
+                                            #   app.wasm 整体加密，页面里的 loader.js 在浏览器里解开再编译
+./gradlew :teavm:releasePak -PwasmCrypt=off  # 不加密 wasm（排查用）
+./gradlew :teavm:serve -Pdir=<目录>          # 起 Jetty 看一份现成的 webapp 目录，不重新出包
+```
+
+放上去就是一堆静态文件：`index.html`、`app.wasm`、`loader.js`、`wasm-gc-runtime.min.js`、`scripts/`、`assets/`（pak + 启动图）。
+页面地址要以 `/` 结尾或者叫 `index.html`；`loader.js` 不能丢（没有它 wasm 解不开）。加密是**混淆级**的：pak 的 key 在 wasm 里，
+wasm 的 key 在 `loader.js` 里（和 bs-res 的 `PakKeys` / `WasmEncrypter` 是同一把），挡不住有意去扒。
+别的工程照 java-decompile 的 teavm 模块抄（它有自己的密钥类，写法一样）。
 
 ## 不给字体时字体从哪儿来
 
@@ -242,7 +259,9 @@ public final class BsJsGlyphRasterizer implements BsGlyphRasterizer {
 - 真浏览器、真显卡上没看（只在无头 Chrome + 软件渲染里验的）；高分辨率屏上的清晰度、不同系统上的字体效果没逐个看。
 - `@font-face` 网页字体那条（自定义字体栈）没试；`serif` 族、粗体 / 斜体样式没在界面上看过。
 - 图标 / emoji 的图集不带的话（那 6.7 MB）界面有没有哪里要它们，没试——演示界面不用，别的界面自己看。
-- 发布线上用的 `releasePak`（资源打进 assets.pak）还没有网页字体版；现在只有散列资源的那条。
+- 发布包 `:teavm:releasePak`（2026-12-17 验的）：在无头 Chrome 里起来了——加密的 wasm 经 `loader.js` 解开编译（1.7 秒进 main）、
+  `PakBootstrap` 从 pak 挂上 13 个资源、登录表单画出来。没在真浏览器、真服务器上试；那份 pak 里没有 emoji / 图标图集，
+  用到它们的界面（`BsIcon.loadEmoji` 这些）在发布包里是什么样，没试。
 - 无头 Chrome 截图收摊时会报一个 `dereferencing a null pointer`：页面还没起来就 `pagehide` 的话是 gdx-teavm 的
   `WebPreloadApplicationListener.dispose()`（`stage` 还没建，调用栈里看到的）；起来了的话是它的 `visibilitychange` 监听
   （`pagehide` 里已经把 `curListener` 置空了又去 `pause()`——这个是照调用栈和事件先后推的）。都是 gdx-teavm 收摊那一下的事，
