@@ -43,12 +43,15 @@ tasks.register('sourcesJar', Jar) {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
-// javadoc jar（Maven Central 强制要求）
+// javadoc jar（Maven Central 强制要求，不能不发）
+// JDK 的 javadoc 会给每份文档带上 24 个 DejaVu 网页字体（resource-files/fonts/*.woff、*.woff2，约 4 MB），
+// 字体本身是压缩格式，外面的 zip 压不动。2026-12-19 定不要字体（三个模块的包从 14.9 MB 降到 3 MB 左右），网页退回浏览器默认字体
 tasks.register('javadocJar', Jar) {
     dependsOn javadoc
     from javadoc.destinationDir
     archiveClassifier = 'javadoc'
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    exclude '**/*.woff', '**/*.woff2'
 }
 
 publishing {
