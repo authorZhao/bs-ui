@@ -129,7 +129,10 @@ public class BsProfileCard extends Table {
         return this;
     }
 
-    /** 设置头像尺寸（自动重新剪裁圆形）。 */
+    /**
+     * 设置头像尺寸。带图的头像是画的时候才裁圆的（{@code BsRoundImageDrawable}，2026-12-18 起），所以这一句写在 {@link #avatar}
+     * 前面还是后面都一样；占位的那张圆是按这个尺寸建的，尺寸变了重建。
+     */
     public BsProfileCard avatarSize(float size) {
         this.avatarSize = size;
         // 更新 cell 尺寸（头像 Image 会被 Table 拉伸到这个大小）

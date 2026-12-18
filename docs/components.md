@@ -103,7 +103,7 @@ btn.setIcon(BsIcon.get("gear"));     // 文字前加图标
 | **BsMenuPopup** | 普通类 | 菜单弹出浮层 | 全屏 backdrop 捕获「点外部」；空间不够自动翻上方 |
 | **BsBreadcrumb** | `Table` | 面包屑 `Home › Users › 张三` | **libGDX 无** |
 | **BsPagination** | `Table` | 分页 | 上一页/页码/下一页 + 折叠「...」 |
-| **BsSteps** | `Table` | 步骤条 / 向导 | DONE/CURRENT/WAIT 三态，自绘圆+连线 |
+| **BsSteps** | `Table` | 步骤条 / 向导 | DONE/CURRENT/WAIT 三态；圆和连线由 GPU 的着色器画（`BsQuad`，圆是真圆、边平滑，2026-12-18 起——以前拿 ShapeRenderer 画，32px 的圆只有 15 段、没有抗锯齿，CURRENT 的 ring 还被画成不透明的大圆） |
 | **BsTimeline** | `Table` | 时间轴 | **libGDX 无**。左侧节点+右侧标题/副标题，6 色 |
 | **BsLink** | `TextButton` | 超链接 | 透明背景，主色文字 |
 | **BsContextMenu** | 普通类 | 右键菜单 | |
@@ -120,7 +120,7 @@ btn.setIcon(BsIcon.get("gear"));     // 文字前加图标
 | **BsListGroup** | `Table` | 富条目列表 | 每项可自定义 icon/title/subtitle/badge，区别于 BsList 的纯选择 |
 | **BsTree** | `Table` | 树状列表 | 自实现（非继承 scene2d Tree）；▸/▾ 箭头；按层级递减字色 |
 | **BsBadge** | `Table` | 徽标 | 6 色 Variant，`palette()` 映射到 BsPalette 随主题变色 |
-| **BsAvatar** | `Table` | 头像 | CIRCLE/ROUNDED/SQUARE 三形；Stack 叠头像+徽章+在线状态点 |
+| **BsAvatar** | `Table` | 头像 | CIRCLE/ROUNDED/SQUARE 三形，都是铺满的（图不是正方形就居中裁掉多出来的）；圆角由着色器在画的时候裁（`BsRoundImageDrawable`，边平滑、`image()` / `size()` / `shape()` 先后不要紧，2026-12-18 起——以前在 CPU 上按当时的尺寸抠一张硬边的位图，之后一放大就糊）；不给图是底色的圆；Stack 叠头像+徽章+在线状态点（绿圆+白边） |
 | **BsText** | `Label` | 通用文本原语 | 统一封装「字号档 × 颜色 Variant × 粗体 × 斜体」；斜体自实现（draw 套 12° 剪切矩阵） |
 | **BsHeading** | `BsText` | 标题 H1..H6 | |
 | **BsStatistic** | `Table` | 统计数字 | |
@@ -130,7 +130,7 @@ btn.setIcon(BsIcon.get("gear"));     // 文字前加图标
 | **BsCarousel** | `Table` | 轮播 | |
 | **BsRating** | `Table` | 评分（星星） | |
 | **BsDescriptionList** | `Table` | 描述列表 | |
-| **BsComment** | `Table` | 评论块 | |
+| **BsComment** | `Table` | 评论块 | 头像和首字母占位圆由着色器裁 / 画（2026-12-18 起，同 BsAvatar）；`avatar(图)` 出来的头像不再带着占位时的底色（原来就有的毛病，同一天修） |
 | **BsImage** | `Table` | 图片（可 caption） | |
 | **BsFigure** | `Table` | 图 + 标题 | |
 | **BsParagraph** | `BsText` | 段落 | |

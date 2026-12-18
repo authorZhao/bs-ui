@@ -25,11 +25,12 @@ import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Affine2;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Matrix4;
+import com.badlogic.gdx.utils.Null;
 import lombok.extern.slf4j.Slf4j;
 
 /**
  * 能画 <b>GPU 距离场形状</b>的批处理器（照 GPUI 画四边形的路子），可以顶替 {@link SpriteBatch} 交给 {@code Stage}：
- * 贴图的字、九宫格照常画，圆角矩形、椭圆、扇形 / 环扇这些形状<b>混在同一批顶点里一起画</b>，不切着色器、不多一次绘制。
+ * 贴图的字、九宫格照常画，圆角矩形、椭圆、扇形 / 环扇、裁成圆角的贴图这些形状<b>混在同一批顶点里一起画</b>，不切着色器、不多一次绘制。
  * 形状的边由片元着色器按"像素中心离边多远"算覆盖度，是一道一个屏幕像素宽的渐变——真曲线，多大的尺寸、什么界面比例、
  * 停在小数位置上都不出锯齿。
  *
@@ -61,8 +62,8 @@ public final class BsQuadBatch implements Batch {
     private static final int MAX_VERTICES = 16000;
     private static final int MAX_INDICES = MAX_VERTICES / 4 * 6;
 
-    /** 形状的种类（顶点里"形状参数"的头一个数）：贴图、圆角矩形、椭圆、扇形 / 环扇。 */
-    static final int SPRITE = 0, ROUND_RECT = 1, OVAL = 2, SECTOR = 3, DIAMOND = 4;
+    /** 形状的种类（顶点里"形状参数"的头一个数）：贴图、圆角矩形、椭圆、扇形 / 环扇、菱形、裁成圆角的贴图。 */
+    static final int SPRITE = 0, ROUND_RECT = 1, OVAL = 2, SECTOR = 3, DIAMOND = 4, MASKED = 5;
 
     private static final String VERTEX = "attribute vec2 " + ShaderProgram.POSITION_ATTRIBUTE + ";\n" //
             + "attribute vec4 " + ShaderProgram.COLOR_ATTRIBUTE + ";\n" //
@@ -74,7 +75,7 @@ public final class BsQuadBatch implements Batch {
             + "varying vec4 v_color;\n"                                // 贴图的色 / 形状的边线色
             + "varying vec2 v_local;\n"                               // 贴图：贴图坐标；形状：离形状中心的横竖距离
             + "varying vec4 v_shape0;\n"                              // 种类、半宽、半高、圆角半径
-            + "varying vec4 v_shape1;\n"                              // 边线粗细……；扇形：外半径、内半径、起始角、终止角
+            + "varying vec4 v_shape1;\n"                              // 边线粗细……；扇形：外半径、内半径、起始角、终止角；裁着画的贴图：x、y 是离中心的横竖距离
             + "varying vec4 v_fill;\n"                                // 形状的填充色
             + "void main() {\n" //
             + "  v_color = vec4(" + ShaderProgram.COLOR_ATTRIBUTE + ".rgb, " + ShaderProgram.COLOR_ATTRIBUTE + ".a * (255.0 / 254.0));\n" // 同 SpriteBatch 自己的着色器
@@ -122,6 +123,7 @@ public final class BsQuadBatch implements Batch {
             + "  vec2 halfSize = v_shape0.yz;\n" //
             + "  float fill;\n" //
             + "  float inner = 1.0;\n"                                 // 边线里头的部分盖住了多少
+            + "  vec4 tex = vec4(1.0);\n"                             // 裁着画的贴图才取样；别的形状乘 1 不变
             + "  if (kind < 1.5) {\n"                                  // 圆角矩形：v_shape0.w 圆角半径；v_shape1.x 边线粗细（0 = 没有）
             + "    vec2 q = abs(v_local) - halfSize + v_shape0.w;\n" //
             + "    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - v_shape0.w;\n" // 同 GPUI 的 quad_sdf_impl
@@ -137,7 +139,7 @@ public final class BsQuadBatch implements Batch {
             + "    float da = mod(atan(v_local.y, v_local.x) - v_shape1.z, 6.2831853);\n" // 离起始角多少（0～一圈）
             + "    float toSide = da <= sweep ? -min(da, sweep - da) : min(da - sweep, 6.2831853 - da);\n" // 在两条半径的里头是负的
             + "    fill = cover(max(d, toSide * len));\n" //
-            + "  } else {\n"                                           // 菱形：halfSize 是两条对角线的一半；v_shape1.x 边线粗细（0 = 没有）
+            + "  } else if (kind < 4.5) {\n"                           // 菱形：halfSize 是两条对角线的一半；v_shape1.x 边线粗细（0 = 没有）
             + "    vec2 q = abs(v_local);\n" //
             + "    float m = halfSize.x * halfSize.y / length(halfSize);\n" // 中心到斜边的距离
             + "    fill = cover((q.x / halfSize.x + q.y / halfSize.y - 1.0) / length(vec2(1.0 / halfSize.x, 1.0 / halfSize.y)));\n" // 到这个象限那条斜边的距离（里头是负的）
@@ -145,9 +147,14 @@ public final class BsQuadBatch implements Batch {
             + "      vec2 core = halfSize * max(0.0, 1.0 - v_shape1.x / m);\n" //
             + "      inner = core.x < 0.5 ? 0.0 : cover((q.x / core.x + q.y / core.y - 1.0) / length(vec2(1.0 / core.x, 1.0 / core.y)));\n" //
             + "    }\n" //
+            + "  } else {\n"                                           // 裁成圆角的贴图（头像）：v_local 是贴图坐标；离中心的横竖距离在 v_shape1.x、v_shape1.y；v_shape0.w 圆角半径
+            + "    vec2 q = abs(v_shape1.xy) - halfSize + v_shape0.w;\n" //
+            + "    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - v_shape0.w;\n" // 同上面那个圆角矩形
+            + "    fill = cover(d);\n" //
+            + "    tex = texture2D(u_texture, v_local);\n" //
             + "  }\n" //
             + "  if (fill <= 0.0) discard;\n" //
-            + "  vec4 c = mix(v_color, v_fill, inner);\n"            // 边线上是边线的颜色，再往里是填充色
+            + "  vec4 c = mix(v_color, v_fill * tex, inner);\n"    // 边线上是边线的颜色，再往里是填充色（×贴图）
             + "  gl_FragColor = vec4(c.rgb, c.a * fill);\n" //
             + "}\n";
 
@@ -357,6 +364,69 @@ public final class BsQuadBatch implements Batch {
     }
 
     /**
+     * 一块贴图裁成圆角矩形（{@code radius} 取短边的一半就是正圆）：头像用（2026-12-18）。贴图按"铺满"摆——宽高比和这一块不一样的时候
+     * 居中裁掉多出来的，不拉伸。边由片元着色器按离边多远算覆盖度，是一道一屏幕像素宽的渐变。
+     * 坐标是这一批现在的坐标，{@code (x, y)} 是左下角；{@code tint} 乘在贴图上（null = 不乘）。
+     * 同贴图一样，换贴图就先把攒着的画掉。{@link BsQuad#roundImage} 碰到这一批会直接走到这儿。
+     */
+    public void roundImage (TextureRegion region, float x, float y, float width, float height, float radius, @Null Color tint) {
+        if (fallback != null) return;
+        checkDrawing();
+        if (customShader != null) {
+            // 换着色器的时候：同 shape()——先把别人着色器的那一批贴图画掉，换回自己的画这一块、马上画出去，再换回去。次序不变
+            ShaderProgram other = customShader;
+            flush();
+            customShader = null;
+            roundImage(region, x, y, width, height, radius, tint);
+            flush();
+            customShader = other;
+            if (Gdx.gl20 != null) bindCurrent();
+            return;
+        }
+        beforeSprite(region.getTexture());             // 换贴图就先画掉；攒到头也画掉
+        float w = Math.max(1f, width), h = Math.max(1f, height);
+        float r = Math.min(Math.max(0f, radius), Math.min(w, h) / 2f);
+        // 这一块比形状四面各多留一圈（同别的形状）；多留的地方贴图坐标伸到贴图外头，靠边缘钳制，反正在形状外头、画不着
+        float pad = Math.max(1f, 2f * Math.max(pixelX, pixelY));
+        float hw = w / 2f, hh = h / 2f;
+        float[] uv = coverUv(region, w, h, pad);
+        float ink = (tint != null ? tint : Color.WHITE).toFloatBits();
+        // 同贴图的四个角：左下、左上、右上、右下。着色器对这种形状把"离中心的横竖距离"那两格当贴图坐标读，
+        // 真正离中心的距离放进第二组的前两格
+        int i = idx;
+        i = corner(i, x - pad, y - pad, uv[0], uv[1], MASKED, hw, hh, r, -hw - pad, -hh - pad, 0f, 0f, ink, ink);
+        i = corner(i, x - pad, y + h + pad, uv[2], uv[3], MASKED, hw, hh, r, -hw - pad, hh + pad, 0f, 0f, ink, ink);
+        i = corner(i, x + w + pad, y + h + pad, uv[4], uv[5], MASKED, hw, hh, r, hw + pad, hh + pad, 0f, 0f, ink, ink);
+        i = corner(i, x + w + pad, y - pad, uv[6], uv[7], MASKED, hw, hh, r, hw + pad, -hh - pad, 0f, 0f, ink, ink);
+        idx = i;
+    }
+
+    /**
+     * 一块贴图按"铺满"摆进 {@code w × h} 的一块里时，四个角的贴图坐标：左下、左上、右上、右下各一对（u、v）。
+     * 贴图的宽高比和这一块不一样就居中裁掉多出来的。这一块比形状四面各多留 {@code pad}，多留的地方坐标伸到贴图外头，靠边缘钳制。
+     * 返回的是一份共用的临时数组（每帧每个头像都要算一回，别攒垃圾）：用的人算完马上取走，别留着。
+     */
+    private static final float[] UV = new float[8];
+
+    static float[] coverUv (TextureRegion region, float w, float h, float pad) {
+        float rw = Math.max(1, region.getRegionWidth()), rh = Math.max(1, region.getRegionHeight());
+        float vw = rw, vh = rh;                        // 用得上源图的多大一块（宽高比同这一块）
+        if (rw * h > rh * w) vw = rh * w / h;          // 源图相对更宽：左右各裁一点
+        else vh = rw * h / w;                          // 源图相对更高：上下各裁一点
+        // 一个纹素在贴图坐标里多大：从源图的底边到顶边是 getV2() → getV()（同 SpriteBatch 画 TextureRegion 的规矩）
+        float du = (region.getU2() - region.getU()) / rw, dv = (region.getV() - region.getV2()) / rh;
+        float cu = (region.getU() + region.getU2()) / 2f, cv = (region.getV() + region.getV2()) / 2f;
+        float ex = (w / 2f + pad) / w * vw;            // 角上离中心多少个纹素
+        float ey = (h / 2f + pad) / h * vh;
+        float l = cu - ex * du, r = cu + ex * du, b = cv - ey * dv, t = cv + ey * dv;
+        UV[0] = l; UV[1] = b;                          // 左下
+        UV[2] = l; UV[3] = t;                          // 左上
+        UV[4] = r; UV[5] = t;                          // 右上
+        UV[6] = r; UV[7] = b;                          // 右下
+        return UV;
+    }
+
+    /**
      * 往顶点里写一块形状的四个顶点。{@code r} 放在第一组的末尾；{@code p4}～{@code p7} 是第二组的四个数
      * （圆角矩形、椭圆、菱形只用 {@code p4} = 边线粗细；扇形 / 环扇四个都用：外半径、内半径、起始角、终止角）。
      */
@@ -391,6 +461,10 @@ public final class BsQuadBatch implements Batch {
         idx = i + VERTEX_SIZE;
     }
 
+    /**
+     * 写一个顶点。{@code lx}、{@code ly} 那两格：别的形状放的是离中心的横竖距离，裁着画的贴图（{@link #MASKED}）放着<u>贴图坐标</u>——
+     * 着色器对那种形状按贴图坐标读这两格，离中心的距离改放第二组的前两格（{@code p4}、{@code p5}）。
+     */
     private int corner (int i, float px, float py, float lx, float ly, int kind, float hw, float hh, float r,
                         float p4, float p5, float p6, float p7, float edge, float inside) {
         float[] v = vertices;
@@ -880,14 +954,25 @@ public final class BsQuadBatch implements Batch {
         if (drawing) setupMatrices();
     }
 
-    /** 合起来两套矩阵，顺便算出"一个屏幕像素在这批坐标里有多大"（祖先的缩放、帧缓冲比窗口大都在里头）。 */
+    /** 合起来两套矩阵，顺便算出"一个屏幕像素在这批坐标里有多大"（祖先的缩放和旋转、帧缓冲比窗口大都在里头）。 */
     private void setupMatrices () {
         combinedMatrix.set(projectionMatrix).mul(transformMatrix);
-        boolean screen = Gdx.graphics != null && Gdx.graphics.getWidth() > 0;
-        float ratio = screen ? (float) Gdx.graphics.getBackBufferWidth() / Gdx.graphics.getWidth() : 1f;
-        float[] c = combinedMatrix.val, p = projectionMatrix.val;
-        float sx = Math.abs(p[Matrix4.M00]) < 1e-6f ? 1f : (float) Math.hypot(c[Matrix4.M00], c[Matrix4.M10]) / Math.abs(p[Matrix4.M00]) * ratio;
-        float sy = Math.abs(p[Matrix4.M11]) < 1e-6f ? 1f : (float) Math.hypot(c[Matrix4.M01], c[Matrix4.M11]) / Math.abs(p[Matrix4.M11]) * ratio;
+        float[] c = combinedMatrix.val, p = projectionMatrix.val, t = transformMatrix.val;
+        float sx, sy;
+        if (Gdx.graphics == null || Gdx.graphics.getWidth() <= 0) {
+            // 没有屏幕（无头自检）：只求有个数
+            sx = Math.abs(p[Matrix4.M00]) < 1e-6f ? 1f : (float) Math.hypot(c[Matrix4.M00], c[Matrix4.M10]) / Math.abs(p[Matrix4.M00]);
+            sy = Math.abs(p[Matrix4.M11]) < 1e-6f ? 1f : (float) Math.hypot(c[Matrix4.M01], c[Matrix4.M11]) / Math.abs(p[Matrix4.M11]);
+        } else {
+            // 这一批的 x 方向、y 方向（变换矩阵的两列）各在帧缓冲上占多少像素：一个 batch 单位在 x / y 上先是 p00 / p11 个 NDC，
+            // 一个 NDC 是半个屏幕。2026-12-18 改：以前拿合起来的矩阵两列各除以 p00 / p11，那只在变换里没有旋转的时候对——
+            // 转了以后两列混在一起除，窗口不是正方形的话横竖两个数都偏（带旋转的头像），抗锯齿那道渐变跟着变宽 / 变窄。
+            // 变换里没有旋转、投影就是窗口那么大的时候，算出来同以前一样
+            float halfW = (float) Gdx.graphics.getBackBufferWidth() / 2f, halfH = (float) Gdx.graphics.getBackBufferHeight() / 2f;
+            float kx = Math.abs(p[Matrix4.M00]), ky = Math.abs(p[Matrix4.M11]);
+            sx = kx < 1e-6f ? 1f : (float) Math.hypot(t[Matrix4.M00] * kx * halfW, t[Matrix4.M10] * ky * halfH);
+            sy = ky < 1e-6f ? 1f : (float) Math.hypot(t[Matrix4.M01] * kx * halfW, t[Matrix4.M11] * ky * halfH);
+        }
         pixelX = 1f / Math.max(sx, 1e-4f);
         pixelY = 1f / Math.max(sy, 1e-4f);
         if (drawing) bindCurrent();                                // 画着的时候换了矩阵：马上交给现在绑着的程序（换着色器的时候 flush 不再设它）

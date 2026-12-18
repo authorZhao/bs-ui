@@ -1124,7 +1124,14 @@ public final class BsSkinFactory {
 
     /** 白色圆点 Drawable（TextureRegionDrawable）。走兜底路径时由调用方按需 dispose 其 Texture。 */
     static com.badlogic.gdx.scenes.scene2d.utils.Drawable circleDrawable(int size) {
-        return toDrawable(circlePixmap(size));
+        Pixmap pix = circlePixmap(size);
+        Texture tex = new Texture(pix);
+        adopt(tex);
+        tex.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+        pix.dispose();
+        // 2026-12-18：BsCircleDrawable——还是个 TextureRegionDrawable，可是碰到画得了 GPU 形状的批处理器不贴这张位图，
+        // 现画一个平滑的圆（fillCircle 画的位图是硬边）。占位头像用
+        return new BsCircleDrawable(new TextureRegion(tex));
     }
 
     private static com.badlogic.gdx.scenes.scene2d.utils.Drawable toDrawable(Pixmap pix) {
@@ -1216,59 +1223,118 @@ public final class BsSkinFactory {
 
     // =================== 头像裁剪工具（保留公用 API） ===================
 
+    /**
+     * 头像裁圆（保留公用 API）：拿到的是 {@link BsRoundImageDrawable}——画得了 GPU 形状的批处理器上由着色器在画的时候裁，
+     * 边是平滑的、多大的尺寸都不糊；别的 batch 才在 CPU 上抠一张（老画法）。圆的半径取短边的一半。
+     *
+     * <p>2026-12-18 起不再一律在 CPU 上抠。以前是先把图拉成一张 {@code size×size} 的位图、把圆外画成透明——硬边；
+     * 而且只按这时候的尺寸抠一次，{@code image()} 写在 {@code size()} 前面的话，之后一放大台阶就跟着放大。</p>
+     *
+     * <p><b>贴图归谁</b>（2026-12-18 变了）：取得到贴图的（TextureRegionDrawable / SpriteDrawable）拿到的 drawable <b>直接用 source 的那张贴图</b>，
+     * 不另建。所以 source 的贴图得跟着这个 drawable 一起活着——建完就把 source 的贴图放掉，画出来是黑的。
+     * {@code getRegion()} 给的也是原图（以前是抠好的那一张）。要放的时候从它上面拿贴图放。</p>
+     */
     public static com.badlogic.gdx.scenes.scene2d.utils.Drawable makeRoundDrawable(
             com.badlogic.gdx.scenes.scene2d.utils.Drawable source, int size) {
-        Pixmap pix = new Pixmap(size, size, Pixmap.Format.RGBA8888);
+        return makeRoundDrawable(source, size, 1f);
+    }
+
+    /**
+     * 同上，圆角自己定：{@code roundness} 是短边的一半的几倍（1 = 正圆；1/4 是 Bootstrap 圆角头像那种小圆角）。
+     */
+    public static com.badlogic.gdx.scenes.scene2d.utils.Drawable makeRoundDrawable(
+            com.badlogic.gdx.scenes.scene2d.utils.Drawable source, int size, float roundness) {
+        int side = Math.max(1, size);
+        TextureRegion region = regionOf(source);
+        if (region != null) return new BsRoundImageDrawable(region, roundness, side);
+        if (roundness <= 0f) return source;              // 不裁圆角、又取不到贴图的：原样给
+
+        // 取不到贴图的（九宫格这些）：一块灰的圆（老样子）
+        Pixmap pix = new Pixmap(side, side, Pixmap.Format.RGBA8888);
         pix.setBlending(Blending.None);
-        if (source instanceof com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable) {
-            TextureRegion region = ((com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable) source).getRegion();
-            com.badlogic.gdx.graphics.TextureData td = region.getTexture().getTextureData();
-            if (!td.isPrepared()) td.prepare();
-            pix.drawPixmap(td.consumePixmap(),
-                    region.getRegionX(), region.getRegionY(), region.getRegionWidth(), region.getRegionHeight(),
-                    0, 0, size, size);
-        } else if (source instanceof com.badlogic.gdx.scenes.scene2d.utils.SpriteDrawable) {
-            // SpriteDrawable 不是 TextureRegionDrawable 子类，但 Sprite extends TextureRegion，
-            // 直接取 Sprite 当 region（改 "white" 为 TextureRegionDrawable 后，newDrawable 返回
-            // SpriteDrawable，走这里才能正确染色裁圆，否则会掉进 else 的灰色兜底）
-            TextureRegion region = ((com.badlogic.gdx.scenes.scene2d.utils.SpriteDrawable) source).getSprite();
-            com.badlogic.gdx.graphics.TextureData td = region.getTexture().getTextureData();
-            if (!td.isPrepared()) td.prepare();
-            pix.drawPixmap(td.consumePixmap(),
-                    region.getRegionX(), region.getRegionY(), region.getRegionWidth(), region.getRegionHeight(),
-                    0, 0, size, size);
-        } else {
-            pix.setColor(new Color(0xDD / 255f, 0xE2 / 255f, 0xE6 / 255f, 1f));
-            pix.fill();
-        }
-        for (int y = 0; y < size; y++) {
-            for (int x = 0; x < size; x++) {
-                int dx = x - size / 2, dy = y - size / 2;
-                if (dx * dx + dy * dy > (size / 2) * (size / 2)) pix.drawPixel(x, y, 0);
-            }
-        }
+        pix.setColor(new Color(0xDD / 255f, 0xE2 / 255f, 0xE6 / 255f, 1f));
+        pix.fill();
+        eraseOutsideRoundRect(pix, side, Math.max(0f, Math.min(1f, roundness)) * side / 2f);
         Texture tex = new Texture(pix);
         tex.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
         pix.dispose();
         return new com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable(new TextureRegion(tex));
     }
 
+    /**
+     * 从 Drawable 里取出能直接画的贴图：{@code TextureRegionDrawable} 的 region、{@code SpriteDrawable} 的 sprite
+     * （SpriteDrawable 不是 TextureRegionDrawable 的子类，可是 Sprite 就是 TextureRegion——皮肤 {@code newDrawable} 出来的就是它）。
+     * 别的种类返回 null。
+     */
+    static TextureRegion regionOf(com.badlogic.gdx.scenes.scene2d.utils.Drawable source) {
+        if (source instanceof com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable d) return d.getRegion();
+        if (source instanceof com.badlogic.gdx.scenes.scene2d.utils.SpriteDrawable d) return d.getSprite();
+        return null;
+    }
+
+    /**
+     * 老画法（{@link BsRoundImageDrawable} 的退路，没有抗锯齿）：在 CPU 上把一块贴图裁成圆角——拉成 {@code size×size} 的位图，
+     * 把圆角外头画成透明。要从贴图把像素读回 CPU（文件来的贴图每回都重新解码一遍），所以只在画不了 GPU 形状的时候用。
+     * 返回的那张贴图归调用的人放。源贴图的像素得还读得到（{@code new Texture(pixmap)} 之后别把那张位图放得太早）。
+     */
+    static TextureRegion maskOnCpu(TextureRegion region, int size, float radius) {
+        Pixmap pix = new Pixmap(size, size, Pixmap.Format.RGBA8888);
+        pix.setBlending(Blending.None);
+        com.badlogic.gdx.graphics.TextureData td = region.getTexture().getTextureData();
+        if (!td.isPrepared()) td.prepare();
+        // 铺满（同着色器那条路）：抠出来的位图是正方形的，源图不是正方形就居中裁成正方形，不拉伸
+        int rw = region.getRegionWidth(), rh = region.getRegionHeight();
+        int sx = region.getRegionX(), sy = region.getRegionY(), side = Math.min(rw, rh);
+        sx += (rw - side) / 2;
+        sy += (rh - side) / 2;
+        // 文件来的贴图：consumePixmap 交出来的位图归拿的人放（disposePixmap 说要放）；以前没放，每抠一回漏一块
+        Pixmap source = td.consumePixmap();
+        try {
+            pix.drawPixmap(source, sx, sy, side, side, 0, 0, size, size);
+        } finally {
+            if (td.disposePixmap()) source.dispose();
+        }
+        eraseOutsideRoundRect(pix, size, radius);
+        Texture tex = new Texture(pix);
+        tex.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+        pix.dispose();
+        return new TextureRegion(tex);
+    }
+
+    /** 把圆角矩形外头的像素画成透明（硬边）：{@code radius} 取 {@code size / 2} 就是圆。 */
+    static void eraseOutsideRoundRect(Pixmap pix, int size, float radius) {
+        int half = size / 2;
+        float r = Math.min(Math.max(0f, radius), half);
+        float straight = half - r;                        // 四条直边各有多长（从中心数）
+        for (int y = 0; y < size; y++) {
+            float qy = Math.max(0f, Math.abs(y - half) - straight);
+            for (int x = 0; x < size; x++) {
+                float qx = Math.max(0f, Math.abs(x - half) - straight);
+                if (qx * qx + qy * qy > r * r) pix.drawPixel(x, y, 0);
+            }
+        }
+    }
+
+    /**
+     * 从文件读一张图、裁成圆（保留公用 API）。读不到文件（或者读的过程中出错）返回 null。
+     *
+     * <p>拿到的 drawable 直接用这儿读进来的那张贴图（见 {@link #makeRoundDrawable} 的"贴图归谁"）：这张贴图<b>不在这儿放</b>，
+     * 归拿到的 drawable 用——2026-12-18 起如此。以前返回的那张自己在 CPU 上另抠了一张贴图，这儿的源贴图建完就放；
+     * 现在要是还放，画出来是个黑圆。要放的时候：{@code ((TextureRegionDrawable) d).getRegion().getTexture().dispose()}。</p>
+     */
     public static com.badlogic.gdx.scenes.scene2d.utils.Drawable makeRoundDrawableFromPath(
             String internalPath, int size) {
         Texture tex = null;
         try {
             tex = new Texture(com.badlogic.gdx.Gdx.files.internal(internalPath));
             tex.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
-            // makeRoundDrawable 只从源 Texture 读像素到新 Pixmap，读完源 Texture 即可释放。
-            // 若不 dispose，每次调用都会泄漏一个从文件加载的源 Texture。
             return makeRoundDrawable(
                     new com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable(new TextureRegion(tex)),
                     size);
         } catch (Throwable t) {
-            return null;
-        } finally {
-            // 新 Drawable 已用新 Texture（makeRoundDrawable 内部 new 的），源 Texture 不再需要
+            // 没交出去的贴图才放（读文件出了错、或者建 drawable 的时候出了错）
             if (tex != null) tex.dispose();
+            return null;
         }
     }
 

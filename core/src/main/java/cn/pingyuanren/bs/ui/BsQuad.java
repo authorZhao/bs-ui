@@ -16,8 +16,10 @@ import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Matrix4;
+import com.badlogic.gdx.utils.Null;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -33,8 +35,8 @@ import lombok.extern.slf4j.Slf4j;
  * // ……老画法
  * }</pre>
  *
- * <p>实现：借 {@link SpriteBatch} 自己的顶点格式，换上这儿的着色器画一块四边形（贴图坐标借来传"这一块里的位置"），
- * 画完换回它原来的着色器。每画一块要切换两回着色器（各引起一次 flush），所以它适合控件这种一个窗口里几十块的场合，
+ * <p>实现：借 {@link SpriteBatch} 自己的顶点格式，换上这儿的着色器画一块四边形（离中心的横竖距离由顶点的位置减去形状的中心算，贴图坐标留给贴图——
+ * {@link #roundImage} 要把一块真贴图裁着画），画完换回它原来的着色器。每画一块要切换两回着色器（各引起一次 flush），所以它适合控件这种一个窗口里几十块的场合，
  * 不适合一帧成千上万块（那种得像 GPUI 一样把每块的数据放进顶点里一次画完）。调用以前 batch 上不能挂着别的着色器。
  * 没有 GL（无头自检）或者着色器编不过的时候 {@link #available()} 是 false。</p>
  *
@@ -55,14 +57,14 @@ public final class BsQuad {
             + "attribute vec4 " + ShaderProgram.COLOR_ATTRIBUTE + ";\n" //
             + "attribute vec2 " + ShaderProgram.TEXCOORD_ATTRIBUTE + "0;\n" //
             + "uniform mat4 u_projTrans;\n" //
-            + "uniform vec2 u_quad;\n"                              // 这一块的宽高
+            + "uniform vec2 u_center;\n"                              // 形状的中心（这一批的坐标）：顶点的位置减它就是离中心的横竖距离
             + "varying vec4 v_color;\n" //
             + "varying vec2 v_local;\n"                             // 离形状中心的横竖距离
             + "varying vec2 v_texCoord;\n"
             + "void main() {\n" //
             + "  v_color = " + ShaderProgram.COLOR_ATTRIBUTE + ";\n" //
             + "  v_color.a = v_color.a * (255.0 / 254.0);\n"       // 同 SpriteBatch 自己的着色器：顶点里的透明度是按 255 当 254 存的
-            + "  v_local = (" + ShaderProgram.TEXCOORD_ATTRIBUTE + "0 - 0.5) * u_quad;\n" //
+            + "  v_local = " + ShaderProgram.POSITION_ATTRIBUTE + ".xy - u_center;\n"   // 2026-12-18 起用位置算：贴图坐标要留给贴图（头像那种裁着画的），不能兼着传位置。a_position 是 4 个分量，取前两个
             + "  v_texCoord = " + ShaderProgram.TEXCOORD_ATTRIBUTE + "0;\n" //
             + "  gl_Position = u_projTrans * " + ShaderProgram.POSITION_ATTRIBUTE + ";\n" //
             + "}\n";
@@ -184,7 +186,7 @@ public final class BsQuad {
 
             saved.set(batch.getColor());
             batch.setShader(program);                           // 它先把自己攒着的画掉，再绑上这儿的程序、设好 u_projTrans 和 u_texture
-            program.setUniformf("u_quad", qw, qh);
+            program.setUniformf("u_center", x + w / 2f, y + h / 2f);
             program.setUniformf("u_half", w / 2f, h / 2f);
             program.setUniformf("u_shape", r, outlined ? borderWidth : 0f);
             program.setUniformf("u_pixel", 1f / Math.max(sx, 1e-4f), 1f / Math.max(sy, 1e-4f));
@@ -204,6 +206,73 @@ public final class BsQuad {
             }
             state = State.BROKEN;
             log.warn("圆角矩形没画出来，以后照旧用老画法（边上有锯齿）", t);
+            return false;
+        }
+    }
+
+    /** 借 SpriteBatch 画一块贴图的时候，四个角的顶点临时放这儿（x、y、颜色、u、v 各一组）。 */
+    private static final float[] VERTICES = new float[20];
+
+    /**
+     * 一块贴图裁成圆角矩形（{@code radius} 取短边的一半就是正圆）：头像用（2026-12-18）。贴图按"铺满"摆——宽高比和这一块不一样的时候
+     * 居中裁掉多出来的，不拉伸。边由片元着色器按离边多远算覆盖度，是一道一屏幕像素宽的渐变，多大的尺寸都不出锯齿。
+     *
+     * <p>规矩同 {@link #roundRect}：batch 是 {@link BsQuadBatch} 的时候排进它那一批；普通的 SpriteBatch 借这儿的着色器画一块——
+     * 片元着色器本来就是"颜色 × 贴图坐标那儿取的样 × 覆盖度"，{@link #roundRect} 画的是一块 1×1 的白，这儿把白换成这块贴图。
+     * 贴图坐标可以随便裁（铺满的时候居中裁掉多出来的）：离中心的距离是拿顶点的位置算的，不从贴图坐标来。
+     * 坐标是 batch 现在的坐标，{@code (x, y)} 是左下角；{@code tint} 乘在贴图上（null = 不乘），父容器的不透明度由调用的人乘进它里头。</p>
+     *
+     * @return 画了没有；没有 GL、着色器编不过、batch 是别的种类的时候是 false，调用的人走老画法
+     */
+    public static boolean roundImage (Batch batch, TextureRegion region, float x, float y, float width, float height, float radius,
+                                      @Null Color tint) {
+        if (batch instanceof BsQuadBatch quads && quads.shapesReady()) {
+            quads.roundImage(region, x, y, width, height, radius, tint);
+            return true;
+        }
+        if (!available() || !(batch instanceof SpriteBatch)) return false;
+        try {
+            float w = Math.max(1f, width), h = Math.max(1f, height);
+            float r = Math.min(Math.max(0f, radius), Math.min(w, h) / 2f);
+            // 这一块比形状四面各多留一圈：边上那一像素有一半落在形状外头，不给它留地方就画不着
+            float pad = 1.5f;
+            // 这一块自己的 1 个单位在屏幕上是几个像素：祖先的缩放在变换矩阵里，帧缓冲比窗口大（高分屏）的另乘那个比
+            float ratio = (float) Gdx.graphics.getBackBufferWidth() / Gdx.graphics.getWidth();
+            Matrix4 t = batch.getTransformMatrix();
+            float sx = (float) Math.hypot(t.val[Matrix4.M00], t.val[Matrix4.M10]) * ratio;
+            float sy = (float) Math.hypot(t.val[Matrix4.M01], t.val[Matrix4.M11]) * ratio;
+
+            saved.set(batch.getColor());
+            batch.setShader(program);                           // 同 roundRect
+            program.setUniformf("u_center", x + w / 2f, y + h / 2f);
+            program.setUniformf("u_half", w / 2f, h / 2f);
+            program.setUniformf("u_shape", r, 0f);             // 没有边线
+            program.setUniformf("u_pixel", 1f / Math.max(sx, 1e-4f), 1f / Math.max(sy, 1e-4f));
+            Color color = tint != null ? tint : Color.WHITE;
+            batch.setColor(color);
+            // 四个角（同 SpriteBatch 的次序：左下、左上、右上、右下），每个角 x、y、颜色、u、v
+            float[] uv = BsQuadBatch.coverUv(region, w, h, pad);
+            float x1 = x - pad, y1 = y - pad, x2 = x + w + pad, y2 = y + h + pad;
+            float c = color.toFloatBits();
+            float[] v = VERTICES;
+            v[0] = x1; v[1] = y1; v[2] = c; v[3] = uv[0]; v[4] = uv[1];
+            v[5] = x1; v[6] = y2; v[7] = c; v[8] = uv[2]; v[9] = uv[3];
+            v[10] = x2; v[11] = y2; v[12] = c; v[13] = uv[4]; v[14] = uv[5];
+            v[15] = x2; v[16] = y1; v[17] = c; v[18] = uv[6]; v[19] = uv[7];
+            batch.draw(region.getTexture(), v, 0, 20);
+            batch.setColor(saved);
+            batch.setShader(null);                              // 把这一块画出去，换回它自己的着色器
+            return true;
+        } catch (Throwable t) {
+            // 中途出毛病也一样换回去（同 roundRect）
+            try {
+                batch.setColor(saved);
+                batch.setShader(null);
+            } catch (Throwable ignored) {
+                // 换不回去也没什么别的能做了
+            }
+            state = State.BROKEN;
+            log.warn("裁着画的贴图没画出来，以后照旧用老画法（边上有锯齿）", t);
             return false;
         }
     }

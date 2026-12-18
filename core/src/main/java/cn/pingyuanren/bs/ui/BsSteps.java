@@ -89,6 +89,11 @@ public class BsSteps extends Table {
 
     private static ShapeRenderer sharedSR;
 
+    /** CURRENT 的 ring 比圆大出去多少（像素）。 */
+    private static final float RING_EXTRA = 5f;
+    /** 画的时候临时放颜色的（顶点里马上取走，不留着）；界面都在渲染线程上画，共用无妨。 */
+    private static final Color INK = new Color(), INK2 = new Color();
+
     public BsSteps(Skin skin) {
         this.doneColor = DONE_DEFAULT(skin);
         this.currentColor = CURRENT_DEFAULT(skin);
@@ -234,11 +239,64 @@ public class BsSteps extends Table {
 
         @Override
         public void draw(Batch batch, float parentAlpha) {
-            float w = getWidth();
-            float cx = w / 2f;          // 整个节点宽度内居中（圆心也在 cx）
-            float cy = circleSize / 2f; // 圆心 Y = 顶部 circleSize/2
+            float cx = getWidth() / 2f;          // 整个节点宽度内居中（圆心也在 cx）
+            float r = circleSize / 2f;
+            float cy = r;                        // 圆心 Y = 节点顶上 r 处
+            float x = getX() + cx - r, y = getY();   // 圆的外框
 
-            // === shape 阶段：画圆 ===
+            // GPU 画（2026-12-18）：圆是真圆、边是一道一屏幕像素宽的渐变；不切到 ShapeRenderer，也不打断这一批贴图。
+            // 以前（下面留着的老画法）拿 ShapeRenderer 画：circle 的段数按半径算（32px 的圆只有 15 段），是折线拼的、
+            // 又没有抗锯齿，边上一格一格的；而且 batch.end() 之后混合是关着的，CURRENT 的 ring 画出来是不透明的大圆
+            boolean drawn;
+            if (outlined) {
+                // WAIT：灰描边 + 白心（边线压在外沿上、往里 2 像素）
+                INK.set(Color.WHITE);
+                INK.a = parentAlpha;
+                INK2.set(ringColor);
+                INK2.a *= parentAlpha;
+                drawn = BsQuad.roundRect(batch, x, y, circleSize, circleSize, r, INK, INK2, 2f);
+            } else {
+                drawn = true;
+                if (hasRing) {
+                    // CURRENT 的 ring（半透明同色背景）
+                    INK.set(ringColor);
+                    INK.a *= 0.3f * parentAlpha;
+                    drawn = BsQuad.roundRect(batch, x - RING_EXTRA, y - RING_EXTRA, circleSize + 2 * RING_EXTRA,
+                            circleSize + 2 * RING_EXTRA, r + RING_EXTRA, INK, null, 0f);
+                }
+                if (drawn) {
+                    // 实心圆
+                    INK.set(fillColor);
+                    INK.a *= parentAlpha;
+                    drawn = BsQuad.roundRect(batch, x, y, circleSize, circleSize, r, INK, null, 0f);
+                }
+            }
+            // 画成了就不走老画法；画不了（没有 GL、着色器编不过、batch 不认）用老画法补上
+            if (!drawn) drawWithShapes(batch, parentAlpha);
+
+            // === batch 阶段：画数字/勾 + 标题（复用预创建 Label） ===
+            // 圆内的数字/勾
+            circleText.setColor(outlined ? labelColor : Color.WHITE);
+            circleText.setBounds(getX() + cx - circleSize / 2f,
+                    getY() + cy - circleSize / 2f,
+                    circleSize, circleSize);
+            circleText.draw(batch, parentAlpha);
+
+            // 圆下方的标题
+            titleText.setColor(labelColor);
+            float tWidth = circleSize + 30;
+            titleText.setSize(tWidth, titleHeight);
+            titleText.setBounds(getX() + cx - tWidth / 2f,
+                    getY() + circleSize + titleGap,
+                    tWidth, titleHeight);
+            titleText.draw(batch, parentAlpha);
+        }
+
+        /** 老画法：切到 ShapeRenderer 画圆。折线拼的、没有抗锯齿——只在 GPU 的形状画不了的时候用。 */
+        private void drawWithShapes(Batch batch, float parentAlpha) {
+            float cx = getWidth() / 2f;          // 整个节点宽度内居中（圆心也在 cx）
+            float cy = circleSize / 2f;          // 圆心 Y = 顶部 circleSize/2
+
             if (sharedSR == null) sharedSR = new ShapeRenderer();
             batch.end();
             try {
@@ -258,7 +316,7 @@ public class BsSteps extends Table {
                         // CURRENT 的 ring（半透明同色背景）
                         if (hasRing) {
                             sharedSR.setColor(ringColor.r, ringColor.g, ringColor.b, 0.3f * parentAlpha);
-                            sharedSR.circle(cx, cy, circleSize / 2f + 5);
+                            sharedSR.circle(cx, cy, circleSize / 2f + RING_EXTRA);
                         }
                         // 实心圆
                         sharedSR.setColor(fillColor.r, fillColor.g, fillColor.b, fillColor.a * parentAlpha);
@@ -271,23 +329,6 @@ public class BsSteps extends Table {
             } finally {
                 batch.begin();
             }
-
-            // === batch 阶段：画数字/勾 + 标题（复用预创建 Label） ===
-            // 圆内的数字/勾
-            circleText.setColor(outlined ? labelColor : Color.WHITE);
-            circleText.setBounds(getX() + cx - circleSize / 2f,
-                    getY() + cy - circleSize / 2f,
-                    circleSize, circleSize);
-            circleText.draw(batch, parentAlpha);
-
-            // 圆下方的标题
-            titleText.setColor(labelColor);
-            float tWidth = circleSize + 30;
-            titleText.setSize(tWidth, titleHeight);
-            titleText.setBounds(getX() + cx - tWidth / 2f,
-                    getY() + circleSize + titleGap,
-                    tWidth, titleHeight);
-            titleText.draw(batch, parentAlpha);
         }
     }
 
@@ -307,6 +348,12 @@ public class BsSteps extends Table {
 
         @Override
         public void draw(Batch batch, float parentAlpha) {
+            // GPU 画（2026-12-18）：圆角 0 的圆角矩形，上下两条边是平滑的；不打断这一批贴图。
+            // 画不了（没有 GL、着色器编不过、batch 不认）走下面的老画法
+            INK.set(color);
+            INK.a *= (done ? 1f : 0.7f) * parentAlpha;
+            if (BsQuad.roundRect(batch, getX(), getY() + centerY - lineH / 2f, getWidth(), lineH, 0f, INK, null, 0f)) return;
+
             if (sharedSR == null) sharedSR = new ShapeRenderer();
             batch.end();
             try {

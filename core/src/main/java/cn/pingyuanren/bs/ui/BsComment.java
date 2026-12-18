@@ -136,6 +136,9 @@ public class BsComment extends Table {
             applyDefaultAvatar();   // 首字母或纯色圆背景
         } else {
             avatarPlaceholder = false;
+            // 有图就不染色。占位的时候（构造、以及每次 name / avatarSize 变了）Image 被染成了底色，这儿不清掉的话
+            // 头像会一直带着那层色（2026-12-18 修：以前 `.avatar(图)` 出来的头像是染过色的）
+            img.setColor(Color.WHITE);
             img.setDrawable(BsSkinFactory.makeRoundDrawable(d, (int) avatarSize));
             avatarLabel.setText("");   // 有图片时不显示首字母
         }
@@ -152,7 +155,7 @@ public class BsComment extends Table {
                 cell.size(s, s);
             }
         }
-        // 占位头像尺寸变了要重建（makeRoundDrawable 按 size 裁圆）
+        // 占位的圆是按 avatarSize 建的，尺寸变了要重建（带图的头像不用：圆是画的时候才裁的）
         if (avatarPlaceholder) {
             applyDefaultAvatar();
         }
