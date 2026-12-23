@@ -10,6 +10,8 @@
  */
 package cn.pingyuanren.bs.ui;
 
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input.Keys;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
@@ -18,6 +20,13 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.TextArea;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
 
+/// 多行的文本框。
+///
+/// **回车就是换行**（缺省，用户 2026-12-23："正常默认的文本区域回车是换行"）。应用要回车当"确定 / 发送"的，
+/// 用 [`setEnterAction`](#setEnterAction)：回车办那件事，Shift + 回车才是换行（见 [`BsEnter`]）。
+///
+/// **退格 / 删除**：跟单行框一样，后端不给字符的时候自己补（[`DeleteKeys`]，2026-12-23 补上的——原先多行框漏了，删不了字）。
+///
 /// @author authorZhao
 /// @since 2026-07-16
 public class BsTextArea extends TextArea {
@@ -31,6 +40,11 @@ public class BsTextArea extends TextArea {
         else showComposition(preedit);
     };
 
+    /** 退格 / 删除的补字符（跟单行框共用的一层）。 */
+    private final DeleteKeys deletes = new DeleteKeys(this);
+    /** 回车的账：没设 action 的时候什么都不管（回车就是换行）；设了，回车办 action、Shift + 回车才是换行。 */
+    private final BsEnter.Tracker enter = new BsEnter.Tracker(this, true);
+
     public BsTextArea(String text, Skin skin) {
         super(text, skin);
         // 输入法：登记了能用的桥（网页上是隐藏 textarea 那个）就走原地组合；没登记（别的工程的旧启动器）照旧在网页上弹窗
@@ -40,12 +54,23 @@ public class BsTextArea extends TextArea {
 
     /** 现在是不是在输入法组合中（拼音还没上屏那一段）。组合期间 {@link #getText()} 里是带着预编辑文本的。 */
     public boolean isComposing() {
-        return compose.on();
+        return compose != null && compose.on();
     }
 
     /** 组合中的预编辑文本；没在组合是空串。 */
     public String composingText() {
         return compose.preedit();
+    }
+
+    /**
+     * 回车办这件事（确定、发送……），Shift + 回车才是换行。不设的时候回车就是换行。
+     * 按键和后端补来的回车字符两条路都认，同一下只办头一回；按住不放的重复不算；输入法正在组字的回车是输入法的，不算。
+     *
+     * @param action 回车要办的事；传 null 就是回到"回车换行"
+     */
+    public BsTextArea setEnterAction(Runnable action) {
+        enter.set(action);
+        return this;
     }
 
     /**
@@ -91,12 +116,53 @@ public class BsTextArea extends TextArea {
     protected InputListener createInputListener () {
         return new TextAreaListener() {
             @Override
+            public boolean keyDown (InputEvent event, int keycode) {
+                if (deletes != null) deletes.keyDown(keycode);
+                if (BsEnter.isEnter(keycode) && deletes != null) {
+                    if (BsEnter.composing(BsTextArea.this)) {
+                        // 输入法组字时的回车是输入法的（拼音原样上屏）：什么都不办
+                    } else if (enter != null && enter.keyDown(keycode)) {
+                        return true;                                  // 设了回车要办的事：回车（不按 Shift）就是它，不走 libGDX
+                    } else if (!shortcut()) {
+                        deletes.enterDown(keycode);                   // 换行：等两帧看后端补不补回车字符，不补自己补
+                    }
+                }
+                return super.keyDown(event, keycode);
+            }
+
+            @Override
+            public boolean keyUp (InputEvent event, int keycode) {
+                if (enter != null) enter.keyUp(keycode);
+                return super.keyUp(event, keycode);
+            }
+
+            @Override
             public boolean keyTyped (InputEvent event, char character) {
                 // 还在输入法组合中就有字符进来（按约定后端会先把组合收尾，这儿兜一下）：先把框还原，不然预编辑文本留在文字里
                 if (compose != null && compose.on()) endComposition();
+                // 后端（或者 DeleteKeys 替它）补了一个退格 / 删除的字符：销一笔账
+                if (deletes != null) deletes.keyTyped(character);
+                if (BsEnter.isEnter(character)) {
+                    if (deletes != null) deletes.enterTyped();        // 后端自己补了回车字符：换行和按住时的重复都归它
+                    // 刚办过的那一下回车，后端晚一两帧补来的回车字符不给框（不然多出一个空行）
+                    if (enter != null && enter.keyTyped(character)) return true;
+                }
                 return super.keyTyped(event, character);
             }
         };
+    }
+
+    /** Ctrl / Alt 按着没（那是快捷键，比如 Ctrl + 回车当"确定"，不是换行）。 */
+    private static boolean shortcut() {
+        return Gdx.input.isKeyPressed(Keys.CONTROL_LEFT) || Gdx.input.isKeyPressed(Keys.CONTROL_RIGHT)
+                || Gdx.input.isKeyPressed(Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Keys.ALT_RIGHT);
+    }
+
+    @Override
+    public void act (float delta) {
+        super.act(delta);
+        // 这一帧的按键事件都收完了：退格 / 删除没等到后端补的字符就替它补，按着的照节奏重复
+        if (deletes != null) deletes.act(delta, keyRepeatInitialTime, keyRepeatTime);
     }
 
     @Override

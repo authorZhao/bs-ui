@@ -54,8 +54,8 @@ btn.setIcon(BsIcon.get("gear"));     // 文字前加图标
 
 | 组件 | 继承 | 职责 | 增强点 |
 |---|---|---|---|
-| **BsTextField** | `TextField` | 文本输入 | `setTextProgrammatic()` 绕过 TextFieldFilter 设值（修复 1.14.x setText 走 paste 被过滤） |
-| **BsTextArea** | `TextArea` | 多行文本 | 薄封装 |
+| **BsTextField** | `TextField` | 文本输入 | `setTextProgrammatic()` 绕过 TextFieldFilter 设值（修复 1.14.x setText 走 paste 被过滤）；后端不给退格 / 删除字符的时候自己补；`setEnterAction()` 回车办一件事（[typing-keys.md](typing-keys.md)） |
+| **BsTextArea** | `TextArea` | 多行文本 | 同上的退格 / 删除；回车换行（缺省），`setEnterAction()` 之后回车办事、Shift + 回车才换行 |
 | **BsSelectBox** | `SelectBox` | 下拉选择 | 薄封装 |
 | **BsInputNumber** | `Table` | 数字步进器 `[−][field][+]` | **libGDX 无**。step/min/max、长按连续增减、失焦校验 |
 | **BsAutoComplete** | `Table` | 自动补全 | **libGDX 无**。输入实时过滤候选词弹 popup |
